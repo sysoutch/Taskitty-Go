@@ -13,6 +13,7 @@ import javax.net.ssl.SSLException
 class ApiFailure(val status: Int, message: String) : IOException(message)
 data class DesktopWorkspace(val name: String, val path: String, val groupId: Long? = null)
 data class DesktopWorkspaceGroup(val id: Long, val name: String, val icon: String?, val color: String?, val parentId: Long?)
+data class SharedWorkspace(val id: String, val name: String, val role: String, val revision: Long)
 class TaskittyApi(private val endpoint: String, private val token: String, private val workspace: String) {
     private val client = OkHttpClient.Builder().retryOnConnectionFailure(false).followRedirects(false)
         .connectTimeout(8, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
@@ -49,6 +50,26 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
                 if (value.isNull("icon") || !value.has("icon")) null else value.optString("icon").takeIf { it.isNotBlank() },
                 if (value.isNull("color") || !value.has("color")) null else value.optString("color").takeIf { it.isNotBlank() },
                 if (value.isNull("parent_id") || !value.has("parent_id")) null else value.getLong("parent_id"))
+        }
+    }
+    fun sharedWorkspaces(): List<SharedWorkspace> {
+        val values = JSONArray(execute("GET", "/v1/workspaces"))
+        return List(values.length()) { values.getJSONObject(it) }.map { value ->
+            SharedWorkspace(value.getString("id"), value.optString("name", "Shared workspace"), value.optString("role", "member"), value.optLong("revision", 0))
+        }
+    }
+    fun sharedBoards(sharedWorkspace: String): List<Board> {
+        val boardIndex = JSONArray(execute("GET", "/v1/shared-workspaces/$sharedWorkspace/boards"))
+        return List(boardIndex.length()) { boardIndex.getJSONObject(it).getLong("id") }.map { boardId ->
+            val value = JSONObject(execute("GET", "/v1/shared-workspaces/$sharedWorkspace/boards/$boardId"))
+            Board(value.getLong("id"), value.optString("name"), value.optJSONArray("lists").objects().map { list ->
+                TaskList(list.getLong("id"), list.optString("name"), list.optJSONArray("tasks").objects().map { task ->
+                    TaskCard(
+                        id = task.getLong("id"), listId = list.getLong("id"), name = task.optString("name"),
+                        description = task.optString("description"), done = task.optBoolean("done"), due = task.optString("due")
+                    )
+                })
+            })
         }
     }
     fun pair(code: String, deviceName: String): String = JSONObject(execute("POST", "/v1/pair", JSONObject().put("code", code.replace("-", "")).put("deviceName", deviceName).toString(), false)).getString("token")

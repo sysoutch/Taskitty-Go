@@ -28,6 +28,7 @@ White cards and warm dark text are shared across the themes. The desktop cat ass
 - **Sync:** refresh full desktop boards and send ordered pending changes. View readable errors, retry after review, or discard queued changes.
 - **Settings:** choose Yellow, Orange, or Blue; configure the desktop address, bearer token, and explicit registered workspace path.
   On a trusted Wi-Fi, Scan finds opt-in desktop companion endpoints and Pair this phone exchanges the one-time desktop code for a device token; Load workspaces then presents the registered workspaces as a picker.
+- **Shared online workspace:** in Settings, enter the HTTPS shared-service URL and bearer token, load the available shared workspaces, choose one, then tap **Use shared workspace**. Android loads its boards directly from the shared service instead of the desktop companion. This first Android shared mode is deliberately read-only: task edits remain disabled until the service has authenticated task-mutation and conflict-resolution endpoints.
 
 The task editor supports title, description, due date, and completion. Unsaved drafts survive activity recreation, and dismissing an edited draft asks whether to keep editing. Lists and details on desktop boards remain available after restarting offline.
 

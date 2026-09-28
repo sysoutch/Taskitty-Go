@@ -34,7 +34,7 @@ class QueueStore(context: Context) {
     fun setConnection(endpoint: String, token: String, workspace: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
-        check(prefs.edit().putString("endpoint", endpoint).putString("workspace", workspace)
+        check(prefs.edit().putString("endpoint", endpoint).putString("workspace", workspace).putString("connection_mode", "desktop")
             .putString("secret", Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP))
             .remove("token").commit()) { "Could not save connection on this device" }
     }
@@ -42,6 +42,8 @@ class QueueStore(context: Context) {
     fun workspace() = prefs.getString("workspace", "").orEmpty()
     fun onlineEndpoint() = prefs.getString("online_endpoint", "https://taskitty.urage.net").orEmpty()
     fun onlineWorkspace() = prefs.getString("online_workspace", "").orEmpty()
+    /** Older installs that already chose a shared workspace should continue in shared mode. */
+    fun connectionMode() = prefs.getString("connection_mode", if (onlineWorkspace().isBlank()) "desktop" else "online").orEmpty()
     fun onlineToken(): String {
         val encrypted = prefs.getString("online_secret", null) ?: return ""
         val parts = encrypted.split(":")
@@ -50,7 +52,8 @@ class QueueStore(context: Context) {
     fun setOnlineConnection(endpoint: String, token: String, workspace: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val encrypted = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-        check(prefs.edit().putString("online_endpoint", endpoint).putString("online_workspace", workspace).putString("online_secret", encrypted).commit()) { "Could not save shared workspace connection" }
+        check(prefs.edit().putString("online_endpoint", endpoint).putString("online_workspace", workspace)
+            .putString("online_secret", encrypted).putString("connection_mode", "online").commit()) { "Could not save shared workspace connection" }
     }
     fun migrateLegacyToken() {
         val legacy = prefs.getString("token", null) ?: return

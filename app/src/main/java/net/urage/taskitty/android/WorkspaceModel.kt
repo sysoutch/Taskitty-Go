@@ -25,6 +25,7 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
     var lastSync = 0L; private set
     var error: String? = null; private set
     var storageFailure = false; private set
+    var onlineMode = false; private set
     private var nextId = -100L
     init {
         try {
@@ -39,6 +40,7 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
             persist()
         } catch (e: Exception) { storageFailure = true; error = "Local data could not be opened. Your saved data has not been replaced."; status = error!! }
         runCatching { store.migrateLegacyToken() }.onFailure { error = "Re-enter your desktop token in Connection settings." }
+        onlineMode = store.connectionMode() == "online" && store.onlineWorkspace().isNotBlank()
     }
     val board get() = boards.find { it.id == selectedBoard } ?: boards.firstOrNull()
     fun notifyChange() { changed.value = (changed.value ?: 0) + 1 }
@@ -55,6 +57,7 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
     }
     fun saveTask(existing: TaskCard?, name: String, description: String, listId: Long, done: Boolean, due: String) {
         require(!busy) { "Wait for sync to finish." }; check(!storageFailure)
+        require(!onlineMode) { "Shared workspaces are read-only on Android for now. Edit this task from Taskitty desktop." }
         require(name.trim().isNotEmpty()) { "Give your task a title." }
         require(boards.any { b -> b.lists.any { it.id == listId } }) { "Choose a list first." }
         require(existing?.pending != true) { "Sync or resolve this task's pending change first." }
@@ -94,10 +97,11 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
         require(!busy) { "Wait for sync to finish." }
         require(queue.isEmpty() || (endpoint == store.endpoint() && workspace == store.workspace())) { "Resolve queued changes before switching desktops or workspaces." }
         if (endpoint != store.endpoint() || workspace != store.workspace()) { boards = boards.filter { it.id < 0 }; selectedBoard = -1; lastSync = 0 }
-        store.setConnection(endpoint, token, workspace); persist(); status = "Connection saved. Tap Sync to connect."; notifyChange()
+        store.setConnection(endpoint, token, workspace); onlineMode = false; persist(); status = "Connection saved. Tap Sync to connect."; notifyChange()
     }
     fun sync() {
         if (busy || storageFailure) return
+        if (onlineMode) { loadOnline(); return }
         if (store.endpoint().isBlank()) { status = "Connect your desktop in Settings to sync."; notifyChange(); return }
         if (store.workspace().isBlank()) { status = "Choose a registered workspace in Connection settings before syncing."; notifyChange(); return }
         busy = true; error = null; status = "Connecting to your desktop…"; notifyChange()
@@ -134,6 +138,32 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
                 status = if (queue.isEmpty()) "Everything is up to date." else "${queue.size} change(s) waiting. Open Sync to review."
             } catch (e: Exception) { error = e.message ?: "Could not reach your desktop."; status = "Offline · your saved tasks are available." }
             finally { busy = false; notifyChange() }
+        }
+    }
+    fun loadOnline() {
+        if (busy || storageFailure) return
+        if (store.onlineEndpoint().isBlank() || store.onlineToken().isBlank() || store.onlineWorkspace().isBlank()) {
+            status = "Choose a shared workspace in Settings first."; notifyChange(); return
+        }
+        if (queue.isNotEmpty()) {
+            status = "Resolve queued desktop changes before switching to a shared workspace."; notifyChange(); return
+        }
+        onlineMode = true; busy = true; error = null; status = "Loading shared workspace…"; notifyChange()
+        viewModelScope.launch {
+            try {
+                val fresh = withContext(Dispatchers.IO) {
+                    TaskittyApi(store.onlineEndpoint(), store.onlineToken(), "").sharedBoards(store.onlineWorkspace())
+                }
+                boards = boards.filter { it.id < 0 } + fresh
+                selectedBoard = fresh.firstOrNull()?.id ?: -1
+                lastSync = System.currentTimeMillis(); persist()
+                status = "Shared workspace loaded."
+            } catch (e: Exception) {
+                error = e.message ?: "Could not load the shared workspace."
+                status = "Shared workspace is unavailable; saved boards remain available."
+            } finally {
+                busy = false; notifyChange()
+            }
         }
     }
 }
