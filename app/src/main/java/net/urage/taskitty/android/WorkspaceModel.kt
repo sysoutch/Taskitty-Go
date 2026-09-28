@@ -27,7 +27,9 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
     var storageFailure = false; private set
     var onlineMode = false; private set
     private var nextId = -100L
+    private var boardSource = "local"
     init {
+        onlineMode = store.connectionMode() == "online" && store.onlineWorkspace().isNotBlank()
         try {
             val data = store.data()?.let(::JSONObject)
             boards = data?.optJSONArray("boards")?.toBoards() ?: emptyList()
@@ -36,18 +38,25 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
             nextId = data?.optLong("nextId", -100) ?: -100
             selectedBoard = data?.optLong("selectedBoard", -1) ?: -1
             lastSync = data?.optLong("lastSync") ?: 0
+            boardSource = data?.optString("boardSource", "local") ?: "local"
+            val expectedSource = if (onlineMode) "online:${store.onlineWorkspace()}" else "desktop:${store.workspace()}"
+            if (boardSource != expectedSource) {
+                boards = boards.filter { it.id < 0 }
+                selectedBoard = -1
+                lastSync = 0
+                boardSource = expectedSource
+            }
             if (boards.none { it.id == -1L }) boards = listOf(Board(-1, "Personal", listOf(TaskList(-2, "To do"), TaskList(-3, "In progress"), TaskList(-4, "Done")))) + boards
             persist()
         } catch (e: Exception) { storageFailure = true; error = "Local data could not be opened. Your saved data has not been replaced."; status = error!! }
         runCatching { store.migrateLegacyToken() }.onFailure { error = "Re-enter your desktop token in Connection settings." }
-        onlineMode = store.connectionMode() == "online" && store.onlineWorkspace().isNotBlank()
     }
     val board get() = boards.find { it.id == selectedBoard } ?: boards.firstOrNull()
     fun notifyChange() { changed.value = (changed.value ?: 0) + 1 }
     private fun persist() {
         check(!storageFailure) { "Local storage needs attention. Saved data has not been replaced." }
         store.save(JSONObject().put("boards", JSONArray(boards.map { it.json() })).put("queue", JSONArray(queue.map { it.json() }))
-            .put("nextId", nextId).put("selectedBoard", selectedBoard).put("lastSync", lastSync).toString())
+            .put("nextId", nextId).put("selectedBoard", selectedBoard).put("lastSync", lastSync).put("boardSource", boardSource).toString())
     }
     fun select(id: Long) { selectedBoard = id; selectedList = 0; persist(); notifyChange() }
     fun visibleTasks(): List<TaskCard> = board?.lists.orEmpty().filter { selectedList == 0L || selectedList == it.id }.flatMap { it.tasks }.filter { t ->
@@ -96,8 +105,25 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
     fun configure(endpoint: String, token: String, workspace: String) {
         require(!busy) { "Wait for sync to finish." }
         require(queue.isEmpty() || (endpoint == store.endpoint() && workspace == store.workspace())) { "Resolve queued changes before switching desktops or workspaces." }
-        if (endpoint != store.endpoint() || workspace != store.workspace()) { boards = boards.filter { it.id < 0 }; selectedBoard = -1; lastSync = 0 }
-        store.setConnection(endpoint, token, workspace); onlineMode = false; persist(); status = "Connection saved. Tap Sync to connect."; notifyChange()
+        if (onlineMode || endpoint != store.endpoint() || workspace != store.workspace()) { boards = boards.filter { it.id < 0 }; selectedBoard = -1; lastSync = 0 }
+        store.setConnection(endpoint, token, workspace); onlineMode = false; boardSource = "desktop:$workspace"; persist(); status = "Connection saved. Tap Sync to connect."; notifyChange()
+    }
+    fun configureOnline(endpoint: String, token: String, workspace: String) {
+        require(!busy) { "Wait for the current sync to finish." }
+        require(queue.isEmpty()) { "Resolve queued desktop changes before switching to a shared workspace." }
+        val source = "online:$workspace"
+        val changedWorkspace = !onlineMode || source != boardSource || endpoint != store.onlineEndpoint()
+        store.setOnlineConnection(endpoint, token, workspace)
+        onlineMode = true
+        if (changedWorkspace) {
+            boards = boards.filter { it.id < 0 }
+            selectedBoard = -1
+            selectedList = 0
+            lastSync = 0
+            boardSource = source
+            persist()
+        }
+        loadOnline()
     }
     fun sync() {
         if (busy || storageFailure) return
@@ -156,11 +182,12 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
                 }
                 boards = boards.filter { it.id < 0 } + fresh
                 selectedBoard = fresh.firstOrNull()?.id ?: -1
+                boardSource = "online:${store.onlineWorkspace()}"
                 lastSync = System.currentTimeMillis(); persist()
                 status = "Shared workspace loaded."
             } catch (e: Exception) {
                 error = e.message ?: "Could not load the shared workspace."
-                status = "Shared workspace is unavailable; saved boards remain available."
+                status = "Shared workspace could not be loaded."
             } finally {
                 busy = false; notifyChange()
             }

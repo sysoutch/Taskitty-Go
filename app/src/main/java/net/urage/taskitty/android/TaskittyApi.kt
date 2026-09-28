@@ -26,7 +26,9 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
                 val text = r.body?.string().orEmpty()
                 if (!r.isSuccessful) throw ApiFailure(r.code, when (r.code) {
                     401, 403 -> if (authenticated) "Connection not authorized. Pair this phone from the desktop, then use its device token." else "That pairing code is invalid, expired, or was already used."
-                    404 -> "This item no longer exists on the desktop."
+                    404 -> if (path.startsWith("/v1/shared-workspaces/"))
+                        "The server does not provide the shared-board API yet. Deploy the current global-data-service build."
+                    else "This item no longer exists on the desktop."
                     else -> "Desktop returned ${r.code}. " + runCatching { JSONObject(text).optString("error") }.getOrDefault("").take(180)
                 })
                 text

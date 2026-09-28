@@ -100,6 +100,34 @@ class CompanionTest {
         while(busy && System.currentTimeMillis() < until) { Thread.sleep(50); main { busy = model.busy } }
         assertFalse("Sync never completed", busy)
     }
+    @Test fun selectedSharedWorkspaceReplacesDesktopBoards() {
+        val server = MockWebServer()
+        server.dispatcher = object: Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                assertEquals("Bearer shared-token", request.getHeader("Authorization"))
+                return when(request.path) {
+                    "/v1/shared-workspaces/shared-id/boards" -> MockResponse().setBody("[{\"id\":71,\"name\":\"Online board\"}]")
+                    "/v1/shared-workspaces/shared-id/boards/71" -> MockResponse().setBody("{\"id\":71,\"name\":\"Online board\",\"lists\":[{\"id\":72,\"name\":\"Shared list\",\"tasks\":[{\"id\":73,\"name\":\"Shared task\",\"description\":\"From PostgreSQL snapshot\",\"done\":false,\"due\":\"\"}]}]}")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        lateinit var model: WorkspaceModel
+        main {
+            model = WorkspaceModel(app)
+            model.configureOnline(server.url("/").toString().trimEnd('/'), "shared-token", "shared-id")
+        }
+        val until = System.currentTimeMillis() + 15_000
+        var busy = true
+        while (busy && System.currentTimeMillis() < until) { Thread.sleep(50); main { busy = model.busy } }
+        assertFalse("Shared workspace load never completed", busy)
+        assertTrue(model.onlineMode)
+        assertEquals("Online board", model.board?.name)
+        assertEquals("Shared task", model.board?.lists?.single()?.tasks?.single()?.name)
+        assertFalse(model.boards.any { it.id > 0 && it.id != 71L })
+        server.shutdown()
+    }
     @Test fun desktopCacheQueueAndUncertainDelivery() {
         val creates = AtomicInteger()
         val reads = AtomicInteger()
