@@ -1,0 +1,9 @@
+{
+  "apiBaseUrl": "http://127.0.0.1:38473",
+  "authorId": 1,
+  "authorName": "Rainer",
+  "databasePath": "C:\\Users\\rainer\\AppData\\Roaming\\taskitty\\Taskitty_Go.sqlite",
+  "description": "Taskitty database for this project. Generated from the Taskitty Workspaces view.",
+  "tokenFile": "%APPDATA%\\taskitty\\api-token",
+  "workspaceRegistry": "%APPDATA%\\taskitty\\workspaces.json"
+}

@@ -1,0 +1,10 @@
+.gradle/
+build/
+app/build/
+.idea/
+.tmp-*
+*.log
+local.properties
+keystore.properties
+signing/
+sync-core/target/

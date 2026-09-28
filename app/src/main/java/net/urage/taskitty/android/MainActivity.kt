@@ -1,0 +1,580 @@
+package net.urage.taskitty.android
+
+import android.app.DatePickerDialog
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.*
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.ConcatAdapter
+import androidx.recyclerview.widget.DiffUtil
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var model: WorkspaceModel
+    private lateinit var ui: Design
+    private lateinit var root: LinearLayout
+    private lateinit var content: LinearLayout
+    private var taskAdapter: TasksAdapter? = null
+    private var editor: BottomSheetDialog? = null
+    private var draft: Bundle? = null
+    private val p get() = ui.p
+    private fun dp(v: Int) = ui.dp(v)
+    private fun lp(w: Int = -1, h: Int = -2) = LinearLayout.LayoutParams(w, h)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        model = ViewModelProvider(this)[WorkspaceModel::class.java]
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = true; isAppearanceLightNavigationBars = true }
+        savedInstanceState?.let {
+            model.page = it.getString("page", model.page)
+            model.search = it.getString("search", model.search)
+            model.filter = it.getString("filter", model.filter)
+            model.selectedList = it.getLong("list", model.selectedList)
+            draft = it.getBundle("draft")
+        }
+        model.changed.observe(this) { render() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (model.page != "Boards") navigate("Boards")
+                else { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
+            }
+        })
+        draft?.let { saved -> window.decorView.post { openEditor(findTask(saved.getLong("id")), saved) } }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("page", model.page); outState.putString("search", model.search)
+        outState.putString("filter", model.filter); outState.putLong("list", model.selectedList)
+        draft?.let { outState.putBundle("draft", it) }; super.onSaveInstanceState(outState)
+    }
+    private fun findTask(id: Long) = model.boards.flatMap { it.lists }.flatMap { it.tasks }.find { it.id == id }
+    private fun navigate(page: String) { model.page = page; render() }
+    private fun message(text: String) = Snackbar.make(root, text, Snackbar.LENGTH_LONG).show()
+    private fun action(block: () -> Unit) { try { block() } catch (e: Exception) { message(e.message ?: "Something went wrong. Please try again.") } }
+
+    private fun render() {
+        ui = Design(this, Palette.get(model.store.theme()))
+        root = ui.column().apply { setBackgroundColor(p.shell) }
+        root.isFocusableInTouchMode = true
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
+            view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom)); insets
+        }
+        setContentView(root)
+        root.addView(header(), lp())
+        if (model.busy) root.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true; indeterminateTintList = ColorStateList.valueOf(p.strong)
+        }, lp(-1, dp(3)))
+        content = ui.column().apply {
+            setBackgroundColor(p.rail)
+            val side = if (resources.configuration.screenWidthDp >= 700) 40 else 20
+            setPadding(dp(side), dp(20), dp(side), 0)
+        }
+        root.addView(content, lp(-1, 0).apply { weight = 1f })
+        when (model.page) {
+            "Today" -> today()
+            "Sync" -> syncScreen()
+            "Settings" -> settings()
+            else -> boardScreen()
+        }
+        root.addView(navigation(), lp())
+        ViewCompat.requestApplyInsets(root)
+    }
+    private fun header() = ui.row().apply {
+        setPadding(dp(18), dp(8), dp(18), dp(10))
+        addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.taskitty_cat); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, lp(dp(42), dp(42)))
+        addView(ui.column().apply {
+            addView(ui.text("TASKITTY", 20, true).apply { letterSpacing = .07f })
+            addView(ui.text("A little focus. A lot done.", 11, color = p.soft))
+        }, lp(0).apply { weight = 1f; marginStart = dp(8) })
+        addView(ui.iconButton("sync", "Sync with desktop") { model.sync() }.apply { isEnabled = !model.busy; alpha = if (model.busy) .45f else 1f }, lp(dp(48), dp(48)))
+    }
+    private fun navigation() = ui.row().apply {
+        background = ui.shape(p.panel, 0); setPadding(dp(8), dp(6), dp(8), dp(6))
+        listOf("Boards" to "boards", "Today" to "today", "Sync" to "sync", "Settings" to "settings").forEach { (title, icon) ->
+            addView(ui.column().apply {
+                gravity = Gravity.CENTER; minimumHeight = dp(58)
+                if (model.page == title) background = ui.shape(p.shell, 16)
+                addView(IconView(this@MainActivity, icon, p.text), lp(dp(22), dp(22)))
+                addView(ui.text(if (title == "Sync" && model.queue.isNotEmpty()) "Sync (${model.queue.size})" else title, 11, model.page == title).apply { gravity = Gravity.CENTER })
+                isClickable = true; isFocusable = true; isSelected = model.page == title
+                contentDescription = "$title${if (isSelected) ", selected" else ""}"
+                setOnClickListener { navigate(title) }
+            }, lp(0).apply { weight = 1f; marginStart = dp(3); marginEnd = dp(3) })
+        }
+    }
+    private fun badge(text: String, background: Int = p.list, color: Int = p.soft) = ui.text(text, 11, true, color).apply {
+        this.background = ui.shape(background, 7); setPadding(dp(8), dp(4), dp(8), dp(4))
+    }
+    private fun scrollChips(items: List<Pair<String, Boolean>>, select: (Int) -> Unit): HorizontalScrollView = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(ui.row().apply {
+            items.forEachIndexed { index, (label, selected) ->
+                addView(ui.button(label, selected) { select(index) }.apply { isSelected = selected }, lp().apply { marginEnd = dp(8) })
+            }
+        })
+    }
+    private fun boardScreen() {
+        taskAdapter = null
+        val controls = ui.column()
+        val b = model.board
+        val tasks = b?.lists.orEmpty().flatMap { it.tasks }
+        controls.addView(ui.row().apply {
+            addView(ui.text(if (b?.id == -1L) "ON THIS DEVICE" else "DESKTOP WORKSPACE", 10, true, p.soft).apply { letterSpacing = .12f }, lp(0).apply { weight = 1f })
+            addView(badge(if (b?.id == -1L) "Offline ready" else if (model.queue.isNotEmpty()) "Changes saved locally" else "Cached on device"))
+        })
+        controls.addView(ui.row().apply {
+            addView(ui.row().apply {
+                addView(ui.text(b?.name ?: "Your boards", 28, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, lp(0).apply { weight = 1f })
+                addView(IconView(this@MainActivity, "down", p.text), lp(dp(20), dp(20)))
+                minimumHeight = dp(56); isClickable = true; isFocusable = true
+                contentDescription = "Choose board, ${b?.name ?: "none"}"; setOnClickListener { boardPicker() }
+            }, lp(0).apply { weight = 1f; marginEnd = dp(14) })
+            addView(ui.button("New task", true, "plus") { openEditor() }.apply { isEnabled = !model.busy && b?.lists?.isNotEmpty() == true }, lp(-2))
+        })
+        val finished = tasks.count { it.done }
+        controls.addView(ui.text("${tasks.size - finished} open  ·  $finished completed", 13, color = p.soft))
+        controls.addView(ui.gap(14))
+        val searchRow = ui.row().apply { background = ui.shape(p.white, 14, p.line); setPadding(dp(12), 0, dp(8), 0) }
+        searchRow.addView(IconView(this, "search", p.soft), lp(dp(20), dp(20)))
+        val search = ui.input("Search tasks…", model.search).apply { background = null; contentDescription = "Search tasks" }
+        searchRow.addView(search, lp(0).apply { weight = 1f })
+        val clear = ui.iconButton("close", "Clear search") { search.setText("") }.apply { visibility = if(model.search.isBlank()) View.GONE else View.VISIBLE }
+        searchRow.addView(clear, lp(dp(48), dp(48)))
+        controls.addView(searchRow)
+        controls.addView(ui.gap(12))
+        val lists = listOf(0L to "All lists") + b?.lists.orEmpty().map { it.id to "${it.name}  ${it.tasks.size}" }
+        controls.addView(scrollChips(lists.map { it.second to (model.selectedList == it.first) }) { i -> model.selectedList = lists[i].first; render() })
+        controls.addView(ui.gap(10))
+        controls.addView(scrollChips(listOf("All", "Open", "Due", "Done").map { it to (model.filter == it) }) { i -> model.filter = listOf("All", "Open", "Due", "Done")[i]; render() })
+        controls.addView(ui.gap(10))
+        val list = RecyclerView(this).apply { layoutManager = LinearLayoutManager(this@MainActivity); clipToPadding = false; setPadding(0, dp(2), 0, dp(20)) }
+        taskAdapter = TasksAdapter()
+        content.addView(list, lp(-1, -1))
+        val empty = ui.column().apply {
+            gravity = Gravity.CENTER; setPadding(dp(16), dp(10), dp(16), dp(20))
+            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.taskitty_cat) }, lp(dp(78), dp(78)))
+            addView(ui.gap(8))
+        }
+        val emptyTitle = ui.text("", 21, true).apply { gravity = Gravity.CENTER }
+        val emptyBody = ui.text("", 14, color = p.soft).apply { gravity = Gravity.CENTER }
+        empty.addView(emptyTitle); empty.addView(ui.gap(8)); empty.addView(emptyBody)
+        empty.addView(ui.gap(18)); empty.addView(ui.button("Create a task", true, "plus") { openEditor() })
+        val emptyAdapter = SingleViewAdapter(empty)
+        list.adapter = ConcatAdapter(SingleViewAdapter(controls), taskAdapter!!, emptyAdapter)
+        fun update() {
+            val visible = model.visibleTasks(); taskAdapter?.submit(visible)
+            emptyAdapter.show(visible.isEmpty())
+            emptyTitle.text = if (tasks.isEmpty()) "Room for your next idea." else "Nothing here just yet."
+            emptyBody.text = if (tasks.isEmpty()) "Capture something to do.\nIt stays with you, even offline." else "Try a different list, filter, or search."
+            clear.visibility = if(model.search.isBlank()) View.GONE else View.VISIBLE
+        }
+        search.addTextChangedListener(object: TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { model.search = s.toString(); update() }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        update()
+    }
+
+    private class SingleViewAdapter(private val view: View) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        private var visible = true
+        fun show(value: Boolean) { if (visible != value) { visible = value; if (value) notifyItemInserted(0) else notifyItemRemoved(0) } }
+        override fun getItemCount() = if(visible) 1 else 0
+        override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder {
+            (view.parent as? ViewGroup)?.removeView(view)
+            view.layoutParams = RecyclerView.LayoutParams(-1, -2)
+            return object : RecyclerView.ViewHolder(view) {}
+        }
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {}
+    }
+
+    private inner class TasksAdapter : RecyclerView.Adapter<TasksAdapter.Holder>() {
+        private var tasks = emptyList<TaskCard>()
+        inner class Holder(val box: LinearLayout) : RecyclerView.ViewHolder(box)
+        fun submit(value: List<TaskCard>) {
+            val old = tasks
+            val diff = DiffUtil.calculateDiff(object: DiffUtil.Callback() {
+                override fun getOldListSize() = old.size
+                override fun getNewListSize() = value.size
+                override fun areItemsTheSame(a: Int, b: Int) = old[a].id == value[b].id
+                override fun areContentsTheSame(a: Int, b: Int) = old[a] == value[b]
+            })
+            tasks = value; diff.dispatchUpdatesTo(this)
+        }
+        override fun getItemCount() = tasks.size
+        override fun onCreateViewHolder(parent: ViewGroup, type: Int) = Holder(ui.column().apply {
+            layoutParams = RecyclerView.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+        })
+        override fun onBindViewHolder(holder: Holder, pos: Int) { holder.box.removeAllViews(); holder.box.addView(taskCard(tasks[pos])) }
+    }
+    private fun taskCard(task: TaskCard): View = ui.card().apply {
+        val listName = model.boards.flatMap { it.lists }.find { it.id == task.listId }?.name ?: "Task"
+        val top = ui.row()
+        top.addView(ui.text(listName.uppercase(Locale.getDefault()), 10, true, p.strong).apply { letterSpacing = .1f }, lp(0).apply { weight = 1f })
+        if (task.pending) top.addView(badge("Pending sync"))
+        else if (task.done) top.addView(badge("Completed", 0xffe6f4e6.toInt(), 0xff256b32.toInt()))
+        else if (task.onHold) top.addView(badge("On hold"))
+        else if (task.doing) top.addView(badge("In progress"))
+        addView(top); addView(ui.gap(10))
+        val main = ui.row()
+        val title = ui.text(task.name, 17, true).apply { if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG }
+        main.addView(title, lp(0).apply { weight = 1f })
+        main.addView(ui.iconButton(if (task.done) "check" else "arrow", "Open ${task.name}") { openEditor(task) }, lp(dp(48), dp(48)).apply { marginStart = dp(8) })
+        addView(main)
+        if (task.description.isNotBlank()) addView(ui.text(task.description, 13, color = p.soft).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+        if (task.due.isNotBlank() || task.tags.isNotEmpty() || task.comments > 0) {
+            addView(ui.gap(12)); addView(ui.text(listOfNotNull(task.due.takeIf { it.isNotBlank() }?.let { "Due ${it.take(10)}" },
+                task.tags.take(3).joinToString(" · ").ifBlank { null }, if (task.comments > 0) "${task.comments} comments" else null).joinToString("  ·  "), 12, color = p.soft))
+        }
+        isClickable = true; isFocusable = true; setOnClickListener { openEditor(task) }
+    }
+    private fun boardPicker() {
+        val sheet = sheet("Your boards", "Choose where you want to focus.")
+        model.boards.forEach { b ->
+            sheet.body.addView(ui.button("${b.name}  ·  ${if (b.id < 0) "On this device" else "Desktop"}", b.id == model.board?.id, "boards") {
+                action { model.select(b.id); sheet.dialog.dismiss() }
+            }, lp().apply { bottomMargin = dp(10) })
+        }
+        sheet.body.addView(ui.button("Connect another workspace", false, "desktop") { sheet.dialog.dismiss(); navigate("Settings"); connectionDialog() })
+        sheet.dialog.show()
+    }
+    private fun scrollContent(): LinearLayout {
+        val body = ui.column().apply { setPadding(0, 0, 0, dp(24)) }
+        content.addView(ScrollView(this).apply { isFillViewport = false; clipToPadding = false; addView(body) }, lp(-1,-1))
+        return body
+    }
+    private fun heading(parent: LinearLayout, eyebrow: String, title: String, subtitle: String) {
+        parent.addView(ui.text(eyebrow, 10, true, p.strong).apply { letterSpacing = .12f }); parent.addView(ui.gap(7))
+        parent.addView(ui.text(title, 29, true)); parent.addView(ui.gap(7)); parent.addView(ui.text(subtitle, 14, color = p.soft)); parent.addView(ui.gap(22))
+    }
+    private fun today() {
+        val body = scrollContent()
+        heading(body, LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())).uppercase(), "Make space for focus.", "Due and overdue tasks across your saved boards.")
+        val all = model.boards.flatMap { it.lists }.flatMap { it.tasks }
+        val due = all.filter { !it.done && it.due.isNotBlank() && it.due.take(10) <= LocalDate.now().toString() }.sortedBy { it.due }
+        body.addView(ui.card().apply {
+            addView(ui.text("${due.size}", 40, true, p.strong)); addView(ui.text("tasks need your attention", 15, true))
+            addView(ui.gap(8)); addView(ui.text("${all.count { it.done }} completed  ·  ${all.count { !it.done }} open", 13, color = p.soft))
+        }); body.addView(ui.gap(20))
+        if (due.isEmpty()) {
+            body.addView(ui.text("A little breathing room.", 20, true)); body.addView(ui.gap(8))
+            body.addView(ui.text("No tasks are due today. Add a due date from a task to see it here.", 14, color = p.soft))
+        } else due.forEach { body.addView(taskCard(it)); body.addView(ui.gap()) }
+        body.addView(ui.gap(20)); body.addView(ui.button("Back to your board", false, "boards") { navigate("Boards") })
+    }
+    private fun syncScreen() {
+        val body = scrollContent()
+        heading(body, "DESKTOP CONNECTION", "Everything, together.", "Your tasks stay on this device while your desktop is away.")
+        body.addView(ui.card().apply {
+            addView(ui.text(if (model.busy) "Syncing…" else if(model.queue.any { it.state == "review" }) "A change needs your review" else if(model.store.endpoint().isBlank()) "Ready when you are" else if(model.error != null) "Desktop is unavailable" else "${model.queue.size} changes waiting", 20, true))
+            addView(ui.gap(10)); addView(ui.text(model.status, 14, color = p.soft))
+            model.error?.let { addView(ui.gap(8)); addView(ui.text(it, 13, color = 0xff9b243b.toInt())) }
+            addView(ui.gap(16))
+            addView(ui.button(if(model.store.endpoint().isBlank()) "Connect desktop" else "Sync now", true, "sync") {
+                if(model.store.endpoint().isBlank()) connectionDialog() else model.sync()
+            }.apply { isEnabled = !model.busy; alpha = if(model.busy) .5f else 1f })
+            if(model.lastSync > 0) { addView(ui.gap(12)); addView(ui.text("Last refreshed " + android.text.format.DateUtils.getRelativeTimeSpanString(model.lastSync), 12, color = p.soft)) }
+        })
+        body.addView(ui.gap(24)); body.addView(ui.text("OUTBOX", 11, true, p.soft)); body.addView(ui.gap(12))
+        if (model.queue.isEmpty()) body.addView(ui.text("Nothing waiting to be sent.\nChanges to desktop boards will appear here.", 14, color = p.soft))
+        model.queue.forEach { item ->
+            body.addView(ui.card().apply {
+                addView(badge(if(item.state == "review") "Needs review" else "Waiting to sync"))
+                addView(ui.gap(10)); addView(ui.text(item.title, 17, true))
+                addView(ui.gap(6)); addView(ui.text(if(item.method == "POST") "Create task" else "Update task", 12, color = p.soft))
+                item.lastError?.let { addView(ui.gap(10)); addView(ui.text(it, 13, color = p.soft)) }
+                addView(ui.gap(12))
+                if (item.state == "review") addView(ui.button("I checked the desktop · retry") {
+                    MaterialAlertDialogBuilder(this@MainActivity).setTitle("Retry this change?")
+                        .setMessage("Check that the desktop has not already applied this change. Retrying a creation can add a duplicate.")
+                        .setNegativeButton("Cancel", null).setPositiveButton("Retry") { _, _ -> action { model.resolve(item, true); model.sync() } }.show()
+                }.apply { isEnabled = !model.busy })
+                addView(ui.gap(8)); addView(ui.button("Discard queued change") {
+                    MaterialAlertDialogBuilder(this@MainActivity).setTitle("Discard this queued change?")
+                        .setMessage("The desktop will not be changed. Its latest version will return after the next refresh.")
+                        .setNegativeButton("Keep", null).setPositiveButton("Discard") { _, _ -> action { model.resolve(item, false); model.sync() } }.show()
+                }.apply { isEnabled = !model.busy })
+            }); body.addView(ui.gap())
+        }
+    }
+    private fun settings() {
+        val body = scrollContent()
+        heading(body, "MAKE IT YOURS", "A familiar kind of focus.", "The Taskitty colors you know, wherever you work.")
+        body.addView(ui.text("Appearance", 20, true)); body.addView(ui.gap(6))
+        body.addView(ui.text("Choose your Taskitty theme", 13, color = p.soft)); body.addView(ui.gap(14))
+        val options = ui.row()
+        Palette.all.forEach { palette ->
+            val preview = ui.column().apply {
+                setPadding(dp(8), dp(8), dp(8), dp(10)); background = ui.shape(p.white, 16, if(p.id == palette.id) p.strong else p.line)
+                val miniature = ui.column().apply { background = ui.shape(palette.shell, 10); setPadding(dp(7),dp(7),dp(7),dp(7)) }
+                repeat(3) { miniature.addView(View(this@MainActivity).apply { background = ui.shape(if(it == 0) palette.rail else Color.WHITE, 3) }, lp(-1,dp(if(it == 0) 8 else 15)).apply { bottomMargin = dp(5) }) }
+                addView(miniature, lp(-1, dp(76))); addView(ui.gap(10))
+                addView(ui.text(palette.label, 13, true).apply { gravity = Gravity.CENTER })
+                addView(ui.text(if(p.id == palette.id) "Selected" else "Use theme", 10, color = p.soft).apply { gravity = Gravity.CENTER })
+                minimumHeight = dp(130); contentDescription = "${palette.label} theme${if(p.id == palette.id) ", selected" else ""}"
+                isSelected = p.id == palette.id; isClickable = true; isFocusable = true
+                setOnClickListener { model.store.theme(palette.id); render() }
+            }
+            options.addView(preview, lp(0).apply { weight = 1f; marginEnd = dp(6) })
+        }
+        body.addView(options); body.addView(ui.gap(26))
+        body.addView(ui.text("Your desktop", 20, true)); body.addView(ui.gap(12))
+        body.addView(ui.card().apply {
+            addView(ui.text(if(model.store.endpoint().isBlank()) "Connect to Taskitty Rust" else "Desktop connection", 17, true))
+            addView(ui.gap(8)); addView(ui.text(if(model.store.endpoint().isBlank()) "Bring your desktop boards with you. Your Personal board is always available offline." else model.store.endpoint(), 13, color = p.soft))
+            if(model.store.workspace().isNotBlank()) { addView(ui.gap(6)); addView(ui.text(model.store.workspace().substringAfterLast('\\'), 12, color = p.soft)) }
+            addView(ui.gap(16)); addView(ui.button("Connection settings", false, "desktop") { connectionDialog() })
+        }); body.addView(ui.gap(22))
+        body.addView(ui.text("Shared online workspace", 20, true)); body.addView(ui.gap(12))
+        body.addView(ui.card().apply {
+            addView(ui.text("Online shared service", 17, true)); addView(ui.gap(8))
+            addView(ui.text(if(model.store.onlineWorkspace().isBlank()) "Connect directly to your shared Taskitty service." else model.store.onlineEndpoint(), 13, color = p.soft))
+            if(model.store.onlineWorkspace().isNotBlank()) { addView(ui.gap(6)); addView(ui.text(model.store.onlineWorkspace(), 12, color = p.soft)) }
+            addView(ui.gap(16)); addView(ui.button("Online workspace settings", false, "cloud") { onlineConnectionDialog() })
+        }); body.addView(ui.gap(22))
+        body.addView(ui.text("Made for getting things done.", 17, true)); body.addView(ui.gap(8))
+        body.addView(ui.text("Personal tasks stay on this phone. Desktop boards are cached here; tap Sync to send pending changes and refresh them. Background sync is not enabled.", 13, color = p.soft))
+        body.addView(ui.gap(18)); body.addView(ui.text("Taskitty Android  ·  0.2.0", 12, color = p.soft))
+    }
+    private data class Sheet(val dialog: BottomSheetDialog, val body: LinearLayout)
+    private fun sheet(title: String, subtitle: String): Sheet {
+        val dialog = BottomSheetDialog(this)
+        val body = ui.column().apply { setPadding(dp(24), dp(16), dp(24), dp(32)); setBackgroundColor(p.rail) }
+        val heading = ui.row()
+        heading.addView(ui.text(title, 24, true), lp(0).apply { weight = 1f })
+        heading.addView(ui.iconButton("close", "Close") { dialog.cancel() }, lp(dp(48), dp(48)))
+        body.addView(heading); body.addView(ui.text(subtitle, 13, color = p.soft)); body.addView(ui.gap(22))
+        dialog.setContentView(ScrollView(this).apply { addView(body); isFillViewport = true })
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dialog.setOnShowListener {
+            dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+            dialog.behavior.skipCollapsed = true
+        }
+        return Sheet(dialog, body)
+    }
+    private fun onlineConnectionDialog() {
+        val sheet = sheet("Online shared workspace", "Use the HTTPS service URL and bearer token from Taskitty shared workspaces.")
+        fun field(label: String, value: String, hint: String): EditText { sheet.body.addView(ui.text(label, 12, true, p.soft)); sheet.body.addView(ui.gap(6)); return ui.input(hint, value).also { sheet.body.addView(it); sheet.body.addView(ui.gap(16)) } }
+        val url = field("SERVICE URL", model.store.onlineEndpoint(), "https://taskitty.urage.net").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
+        val token = field("BEARER TOKEN", "", "Paste a token or leave blank to retain it").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO }
+        val workspace = field("SHARED WORKSPACE ID", model.store.onlineWorkspace(), "UUID from the shared workspace list")
+        sheet.body.addView(ui.button("Save online connection", true, "check") { try { val endpoint = url.text.toString().trim().trimEnd('/'); require(endpoint.startsWith("https://")) { "Shared services must use HTTPS." }; val secret = token.text.toString().trim().ifBlank { model.store.onlineToken() }; require(secret.isNotBlank()) { "Paste the shared-service bearer token." }; require(workspace.text.toString().trim().isNotBlank()) { "Enter a shared workspace ID." }; model.store.setOnlineConnection(endpoint, secret, workspace.text.toString().trim()); sheet.dialog.dismiss(); render() } catch(e: Exception) { } })
+        sheet.dialog.show()
+    }
+    private fun connectionDialog() {
+        val sheet = sheet("Connect your desktop", "Use the connection details from Taskitty Rust.")
+        fun field(label: String, value: String, hint: String): EditText {
+            sheet.body.addView(ui.text(label, 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+            return ui.input(hint, value).also { sheet.body.addView(it); sheet.body.addView(ui.gap(16)) }
+        }
+        val url = field("SERVER ADDRESS", model.store.endpoint(), "https://your-desktop.example").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
+        val token = field("PAIRING CODE OR DEVICE TOKEN", "", if(model.store.endpoint().isBlank()) "Enter the one-time code from Taskitty Rust" else "Leave blank to keep saved token").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; isSaveEnabled = false
+        }
+        var selectedWorkspacePath = model.store.workspace().takeIf { it.isNotBlank() }
+        sheet.body.addView(ui.text("WORKSPACE", 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+        val workspaceTree = ui.column().apply { background = ui.shape(p.white, 14, p.line); setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        val collapsedFolders = mutableSetOf<Long>()
+        fun renderWorkspaceTree(groups: List<DesktopWorkspaceGroup>, workspaces: List<DesktopWorkspace>) {
+            workspaceTree.removeAllViews()
+            if (workspaces.isEmpty()) {
+                workspaceTree.addView(ui.text("No registered workspaces on this desktop.", 13, color = p.soft).apply { setPadding(dp(10), dp(12), dp(10), dp(12)) }); return
+            }
+            val byId = groups.associateBy { it.id }
+            val nameCounts = workspaces.groupingBy { it.name }.eachCount()
+            fun label(ws: DesktopWorkspace) = if ((nameCounts[ws.name] ?: 0) > 1) "${ws.name} — ${ws.path}" else ws.name
+            fun select(path: String) { selectedWorkspacePath = path; renderWorkspaceTree(groups, workspaces) }
+            fun workspaceRow(ws: DesktopWorkspace, depth: Int): View {
+                val selected = selectedWorkspacePath == ws.path
+                val selectionNote = if (selected) ", selected" else ""
+                return ui.row().apply {
+                    setPadding(dp(10 + depth * 16), dp(8), dp(12), dp(8)); minimumHeight = dp(44)
+                    addView(ui.text(label(ws), 14, bold = selected, color = if (selected) p.strong else p.text), lp(0).apply { weight = 1f })
+                    val mark = View(this@MainActivity).apply { layoutParams = lp(dp(20), dp(20)); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+                    if (selected) mark.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(p.accent) }
+                    addView(mark)
+                    isClickable = true; isFocusable = true; contentDescription = "Select workspace ${ws.name}$selectionNote"
+                    setOnClickListener { select(ws.path) }
+                }
+            }
+            fun folderRow(group: DesktopWorkspaceGroup, depth: Int): View {
+                val expanded = !collapsedFolders.contains(group.id)
+                return ui.row().apply {
+                    setPadding(dp(10 + depth * 16), dp(8), dp(12), dp(8)); minimumHeight = dp(44)
+                    val markColor = group.color?.let { runCatching { Color.parseColor(it) }.getOrNull() } ?: p.soft
+                    if (group.icon.isNullOrBlank()) addView(IconView(this@MainActivity, "folder", markColor), lp(dp(20), dp(20)).apply { marginEnd = dp(8) })
+                    else addView(ui.text(group.icon, 15).apply { gravity = Gravity.CENTER }, lp(dp(20), dp(20)).apply { marginEnd = dp(8) })
+                    addView(ui.text(group.name, 14, true, p.soft), lp(0).apply { weight = 1f })
+                    addView(IconView(this@MainActivity, "down", p.soft).apply { rotation = if (expanded) 0f else -90f }, lp(dp(20), dp(20)))
+                    isClickable = true; isFocusable = true; contentDescription = "${group.name} folder, ${if (expanded) "tap to collapse" else "tap to expand"}"
+                    setOnClickListener { if (expanded) collapsedFolders.add(group.id) else collapsedFolders.remove(group.id); renderWorkspaceTree(groups, workspaces) }
+                }
+            }
+            fun addFolder(group: DesktopWorkspaceGroup, depth: Int, visited: MutableSet<Long>) {
+                if (!visited.add(group.id)) return // a corrupt registry with a cycle must not hang the sheet
+                workspaceTree.addView(folderRow(group, depth))
+                if (collapsedFolders.contains(group.id)) return
+                byId.values.filter { it.parentId == group.id }.forEach { addFolder(it, depth + 1, visited) }
+                workspaces.filter { it.groupId == group.id }.forEach { workspaceTree.addView(workspaceRow(it, depth + 1)) }
+            }
+            groups.filter { it.parentId == null || byId[it.parentId] == null }.forEach { addFolder(it, 0, mutableSetOf()) }
+            val known = groups.map { it.id }.toSet()
+            workspaces.filter { it.groupId == null || !known.contains(it.groupId) }.forEach { workspaceTree.addView(workspaceRow(it, 0)) }
+        }
+        val savedWorkspace = model.store.workspace().takeIf { it.isNotBlank() }?.let { DesktopWorkspace(it.substringAfterLast('\\').substringBeforeLast('.'), it) }
+        if (savedWorkspace != null) renderWorkspaceTree(emptyList(), listOf(savedWorkspace))
+        else workspaceTree.addView(ui.text("Load workspaces to choose where your changes go.", 13, color = p.soft).apply { setPadding(dp(10), dp(12), dp(10), dp(12)) })
+        sheet.body.addView(workspaceTree); sheet.body.addView(ui.gap(12))
+        val feedback = ui.text("", 13, color = 0xff9b243b.toInt()); sheet.body.addView(feedback)
+        sheet.body.addView(ui.button("Scan this Wi-Fi", false, "search") {
+            feedback.setTextColor(p.soft); feedback.text = "Scanning this Wi-Fi network for Taskitty desktops…"
+            lifecycleScope.launch {
+                val found = withContext(Dispatchers.IO) { DesktopDiscovery.scan(this@MainActivity) }
+                if (found.isEmpty()) { feedback.setTextColor(0xff9b243b.toInt()); feedback.text = "No companion endpoint found. Enable it in Taskitty Rust Settings, then try again." }
+                else { url.setText(found.first()); feedback.setTextColor(p.soft); feedback.text = "Found ${found.size} companion endpoint${if(found.size == 1) "" else "s"}. Select the address, enter its pairing token, then load workspaces." }
+            }
+        }); sheet.body.addView(ui.gap(10))
+        sheet.body.addView(ui.button("Pair this phone", false, "check") {
+            val endpoint = url.text.toString().trim().trimEnd('/')
+            val code = token.text.toString().trim()
+            if (endpoint.isBlank() || code.isBlank()) { feedback.text = "Choose a desktop and enter the one-time pairing code shown in Taskitty Rust."; return@button }
+            feedback.setTextColor(p.soft); feedback.text = "Pairing this phone…"
+            lifecycleScope.launch {
+                runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, "", "").pair(code, "Android companion") } }.onSuccess { deviceToken ->
+                    token.setText(deviceToken); feedback.text = "Paired. Your device token is ready; now load workspaces."
+                }.onFailure { e -> feedback.setTextColor(0xff9b243b.toInt()); feedback.text = e.message ?: "Could not pair this phone." }
+            }
+        }); sheet.body.addView(ui.gap(10))
+        sheet.body.addView(ui.button("Load workspaces", false, "desktop") {
+            val endpoint = url.text.toString().trim().trimEnd('/')
+            val secret = token.text.toString().trim().ifBlank { model.store.token() }
+            if (endpoint.isBlank() || secret.isBlank()) { feedback.text = "Choose a desktop and enter its pairing token first."; return@button }
+            feedback.setTextColor(p.soft); feedback.text = "Loading registered workspaces…"
+            lifecycleScope.launch {
+                runCatching { withContext(Dispatchers.IO) { val api = TaskittyApi(endpoint, secret, ""); api.workspaces() to api.workspaceGroups() } }.onSuccess { (choices, folders) ->
+                    renderWorkspaceTree(folders, choices); feedback.text = "Choose the workspace you want to sync."
+                }.onFailure { e -> feedback.setTextColor(0xff9b243b.toInt()); feedback.text = e.message ?: "Could not load desktop workspaces." }
+            }
+        }); sheet.body.addView(ui.gap(14))
+        sheet.body.addView(ui.button("Save connection", true, "check") {
+            try {
+                val parsed = url.text.toString().trim().trimEnd('/').toHttpUrlOrNull()
+                require(parsed != null && parsed.username.isBlank() && parsed.password.isBlank() && parsed.query == null && parsed.fragment == null) { "Enter a valid server address without credentials or a query." }
+                require(parsed.encodedPath == "/") { "Use the server address without /v1 or another path." }
+                val local = parsed.host in listOf("127.0.0.1", "localhost", "10.0.2.2")
+                val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+                require(parsed.isHttps || parsed.port == DesktopDiscovery.COMPANION_PORT || (local && debuggable)) { "Use HTTPS, or the explicit Taskitty companion port discovered on this Wi-Fi." }
+                val selectedWorkspace = selectedWorkspacePath.orEmpty()
+                require(selectedWorkspace.isNotBlank()) { "Load and choose an explicit desktop workspace so changes reach the correct board." }
+                val secret = token.text.toString().trim().ifBlank { model.store.token() }
+                require(secret.isNotBlank()) { "Paste the API token from desktop settings." }
+                model.configure(parsed.toString().trimEnd('/'), secret, selectedWorkspace)
+                sheet.dialog.dismiss(); model.sync()
+            } catch(e: Exception) { feedback.text = e.message }
+        }); sheet.body.addView(ui.gap(18))
+        sheet.body.addView(ui.text("On the desktop, enable Companion and start a one-time pairing code. Scan finds only this Wi-Fi's local /24 on port 38474; it never scans the internet. Pair before loading workspace names.", 12, color = p.soft))
+        sheet.dialog.show()
+    }
+    private fun openEditor(task: TaskCard? = null, restored: Bundle? = null) {
+        if(model.busy) { message("Wait for sync to finish before editing."); return }
+        if(task?.pending == true) { message("This task has a pending change. Open Sync to send or review it."); return }
+        val containing = if(task != null) model.boards.find { b -> b.lists.any { it.id == task.listId } } else model.board
+        val lists = containing?.lists.orEmpty()
+        if(lists.isEmpty()) { message("This board has no lists. Add a list on your desktop and refresh."); return }
+        val remoteNew = task == null && containing!!.id > 0
+        val sheet = sheet(if(task == null) "A new little to-do." else "Task details", if(remoteNew) "Create a title now. Add details after the first sync." else "Give your next step a little clarity.")
+        editor = sheet.dialog
+        val name = ui.input("What needs doing?", restored?.getString("name") ?: task?.name.orEmpty())
+        val description = ui.input("Notes, links, or a little context…", restored?.getString("description") ?: task?.description.orEmpty(), true)
+        fun label(text: String) { sheet.body.addView(ui.text(text, 11, true, p.soft)); sheet.body.addView(ui.gap(7)) }
+        label("TASK TITLE"); sheet.body.addView(name); sheet.body.addView(ui.gap(18))
+        label("LIST")
+        val list = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, lists.map { it.name })
+            minimumHeight = dp(52); background = ui.shape(p.white,14,p.line)
+            setSelection(lists.indexOfFirst { it.id == (restored?.getLong("list") ?: task?.listId ?: model.selectedList) }.coerceAtLeast(0))
+            isEnabled = task == null || task.listId < 0
+            contentDescription = "Task list"
+        }
+        sheet.body.addView(list); sheet.body.addView(ui.gap(18))
+        label("DESCRIPTION"); sheet.body.addView(description); description.isEnabled = !remoteNew
+        sheet.body.addView(ui.gap(18))
+        var due = restored?.getString("due") ?: task?.due.orEmpty()
+        var draftDone = restored?.getBoolean("done") ?: task?.done ?: false
+        val date = ui.button(if(due.isBlank()) "Add due date" else "Due ${due.take(10)}", false, "today") {}
+        val dateText = date.getChildAt(date.childCount-1) as TextView
+        fun remember() {
+            draft = Bundle().apply { putLong("id", task?.id ?: 0); putString("name", name.text.toString()); putString("description", description.text.toString()); putLong("list", lists[list.selectedItemPosition].id); putString("due", due); putBoolean("done", draftDone) }
+        }
+        date.setOnClickListener {
+            val d = runCatching { LocalDate.parse(due.take(10)) }.getOrDefault(LocalDate.now())
+            DatePickerDialog(this, { _, y, m, day -> due = LocalDate.of(y,m+1,day).atStartOfDay().toInstant(ZoneOffset.UTC).toString(); dateText.text = "Due ${due.take(10)}"; remember() }, d.year,d.monthValue-1,d.dayOfMonth).show()
+        }
+        date.isEnabled = !remoteNew
+        sheet.body.addView(date)
+        if(!remoteNew) sheet.body.addView(ui.button("Clear due date") { due = ""; dateText.text = "Add due date"; remember() })
+        val done = CheckBox(this).apply { text = "Mark as completed"; isChecked = restored?.getBoolean("done") ?: task?.done ?: false; minHeight = dp(48); setTextColor(p.text); buttonTintList = ColorStateList.valueOf(p.strong); isEnabled = !remoteNew }
+        sheet.body.addView(done); sheet.body.addView(ui.gap(12))
+        val error = ui.text("", 13, color = 0xff9b243b.toInt()); sheet.body.addView(error)
+        sheet.body.addView(ui.button(if(task == null) "Create task" else "Save changes", true, "check") {
+            try {
+                model.saveTask(task, name.text.toString(), description.text.toString(), lists[list.selectedItemPosition].id, done.isChecked, due)
+                draft = null; sheet.dialog.dismiss(); message("Saved on this device")
+            } catch(e: Exception) { error.text = e.message; if(name.text.isBlank()) { name.error = "A title is required"; name.requestFocus() } }
+        })
+        if(task != null && task.listId < 0) {
+            sheet.body.addView(ui.gap(12)); sheet.body.addView(ui.button("Delete task") {
+                MaterialAlertDialogBuilder(this).setTitle("Delete this task?").setMessage("This removes “${task.name}” from this device.")
+                    .setNegativeButton("Keep task", null).setPositiveButton("Delete") { _, _ -> action { model.deleteLocal(task); draft = null; sheet.dialog.dismiss() } }.show()
+            })
+        }
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { remember(); draft?.putBoolean("done", done.isChecked) }
+            override fun afterTextChanged(s: Editable?) {}
+        }
+        name.addTextChangedListener(watcher); description.addTextChangedListener(watcher)
+        done.setOnCheckedChangeListener { _, checked -> draftDone = checked; remember() }
+        list.onItemSelectedListener = object: AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { remember(); draft?.putBoolean("done", done.isChecked) }
+        }
+        sheet.dialog.setOnCancelListener {
+            val modified = name.text.toString() != task?.name.orEmpty() || description.text.toString() != task?.description.orEmpty() || due != task?.due.orEmpty() || done.isChecked != (task?.done ?: false) || (task != null && task.listId != lists[list.selectedItemPosition].id)
+            if(modified) MaterialAlertDialogBuilder(this).setTitle("Keep editing?").setMessage("Your changes have not been saved yet.")
+                .setPositiveButton("Keep editing") { _, _ -> openEditor(task, draft) }.setNegativeButton("Discard") { _, _ -> draft = null }.setCancelable(false).show()
+            else draft = null
+        }
+        sheet.dialog.show()
+    }
+}

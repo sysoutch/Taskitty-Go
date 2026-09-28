@@ -1,0 +1,64 @@
+package net.urage.taskitty.android
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONArray
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** Cache and outbox are committed together. Credentials are encrypted with an Android Keystore key. */
+class QueueStore(context: Context) {
+    private val prefs = context.getSharedPreferences("taskitty_queue", Context.MODE_PRIVATE)
+    private val alias = "taskitty-connection"
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return (ks.getKey(alias, null) as? SecretKey) ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            generateKey()
+        }
+    }
+    fun token(): String {
+        val encrypted = prefs.getString("secret", null) ?: return prefs.getString("token", "").orEmpty()
+        val parts = encrypted.split(":")
+        return Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
+            String(doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
+        }
+    }
+    fun setConnection(endpoint: String, token: String, workspace: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        check(prefs.edit().putString("endpoint", endpoint).putString("workspace", workspace)
+            .putString("secret", Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .remove("token").commit()) { "Could not save connection on this device" }
+    }
+    fun endpoint() = prefs.getString("endpoint", "").orEmpty()
+    fun workspace() = prefs.getString("workspace", "").orEmpty()
+    fun onlineEndpoint() = prefs.getString("online_endpoint", "https://taskitty.urage.net").orEmpty()
+    fun onlineWorkspace() = prefs.getString("online_workspace", "").orEmpty()
+    fun onlineToken(): String {
+        val encrypted = prefs.getString("online_secret", null) ?: return ""
+        val parts = encrypted.split(":")
+        return Cipher.getInstance("AES/GCM/NoPadding").run { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP))); String(doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8) }
+    }
+    fun setOnlineConnection(endpoint: String, token: String, workspace: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        val encrypted = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        check(prefs.edit().putString("online_endpoint", endpoint).putString("online_workspace", workspace).putString("online_secret", encrypted).commit()) { "Could not save shared workspace connection" }
+    }
+    fun migrateLegacyToken() {
+        val legacy = prefs.getString("token", null) ?: return
+        if (legacy.isNotBlank()) setConnection(endpoint(), legacy, workspace())
+    }
+    fun theme() = prefs.getString("theme", "yellow").orEmpty()
+    fun theme(value: String) { prefs.edit().putString("theme", value).apply() }
+    fun data() = prefs.getString("document", null)
+    fun legacyQueue() = JSONArray(prefs.getString("items", "[]")).objects().map(QueueItem::from)
+    fun save(document: String) { check(prefs.edit().putString("document", document).remove("items").commit()) { "Could not save locally. Free some storage and try again." } }
+}

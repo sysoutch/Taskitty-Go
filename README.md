@@ -1,0 +1,110 @@
+# Taskitty Android
+
+A native Android companion with Taskitty Rust's yellow, orange, and blue themes. Browse tasks, capture ideas offline, edit details, and review changes before syncing with a desktop workspace.
+
+## A familiar workspace
+
+| Yellow | Orange | Blue |
+| --- | --- | --- |
+| ![Yellow board](docs/screenshots/evidence/yellow-board.png) | ![Orange board](docs/screenshots/evidence/orange-board.png) | ![Blue board](docs/screenshots/evidence/blue-board.png) |
+
+These are Android emulator screenshots, not design mockups. Example tasks are created only by the instrumentation tests; a new installation starts with an empty Personal board.
+
+The palettes come directly from `taskitty-rust/frontend/style/scss/base/_foundation.scss`:
+
+| Android choice | Desktop theme | Shell | Rail | List surface | Action accent |
+| --- | --- | --- | --- | --- | --- |
+| Yellow | `taskitty` | `#F7E94D` | `#FDF8DC` | `#FCF4C0` | `#F97316` |
+| Orange | `taskitty-orange` | `#F6A13C` | `#FDF3E0` | `#FCF0D2` | `#1678F9` |
+| Blue | `taskitty2` | `#4DCFF7` | `#DCFBFD` | `#D2F3FC` | `#F97316` |
+
+White cards and warm dark text are shared across the themes. The desktop cat asset is reused. Appearance is saved across restarts. Darker accent variants are used for small text contrast.
+
+## Using the app
+
+- **Boards:** choose a saved board, filter by list or completion, search titles/descriptions/tags, and open a task. The entire board scrolls so controls do not trap the task list on short screens.
+- **Personal:** a device-local board with To do, In progress, and Done lists. Create/edit/move/complete/delete tasks and set due dates without a server. Moving a local task and marking it complete are separate explicit actions. Personal tasks are not automatically uploaded.
+- **Today:** due and overdue unfinished tasks across all saved boards.
+- **Sync:** refresh full desktop boards and send ordered pending changes. View readable errors, retry after review, or discard queued changes.
+- **Settings:** choose Yellow, Orange, or Blue; configure the desktop address, bearer token, and explicit registered workspace path.
+  On a trusted Wi-Fi, Scan finds opt-in desktop companion endpoints and Pair this phone exchanges the one-time desktop code for a device token; Load workspaces then presents the registered workspaces as a picker.
+
+The task editor supports title, description, due date, and completion. Unsaved drafts survive activity recreation, and dismissing an edited draft asks whether to keep editing. Lists and details on desktop boards remain available after restarting offline.
+
+## Desktop connection
+
+The desktop API inspected for this client binds to `127.0.0.1:38473`. A normal phone cannot access that through the PC's Wi-Fi address. The desktop extension is tracked in **Taskitty-Rust → General**, card **194**, “Enable secure Android companion pairing and offline sync”.
+
+For USB development:
+
+```powershell
+adb reverse tcp:38473 tcp:38473
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Start the API from Taskitty Rust's Settings. In Android Connection settings, enter `http://127.0.0.1:38473`, the exact database path registered on that desktop, and the API token. For the Android emulator, `http://10.0.2.2:38473` can reach the host's loopback server. The debug build accepts HTTP only for these development hosts in its settings validation. Use HTTPS for a configured remote endpoint; do not expose the stock HTTP API directly to the network.
+
+Tokens are encrypted using Android Keystore and excluded from backup/device transfer. Legacy plaintext tokens are migrated on startup. Local tasks and queued changes are also excluded from backup: uninstalling the app removes them. Changing desktop/workspace is blocked while changes remain queued.
+
+### Companion transports on this phone (task 200)
+
+The desktop companion endpoint offers two transports, both usable from this stock build:
+
+- **Plain LAN** (`http://<desktop>:38474`): cleartext HTTP for a trusted network. The manifest enables cleartext app-wide because LAN addresses are dynamic and cannot be enumerated in a domain config; the desktop UI makes Plain LAN an explicit choice, so no phone-side step is needed.
+- **Encrypted TLS** (`https://<desktop>:38474`): the desktop serves a per-machine self-signed certificate (or your own via `tls_cert_path`). Android 7+ apps ignore user-installed CAs by default, so this app ships a network security config that also trusts **user** CAs: copy `api-companion-cert.pem` to the phone and add it once under *Settings → Security → Install certificates → CA*.
+
+Certificate pinning was rejected for the stock app: every desktop mints its own unique certificate on first TLS enable (and users may swap in their own), so no static pin can ship in an APK; dynamic pinning would need protocol changes on both sides, while pairing already authenticates with a one-time code plus per-device bearer tokens.
+
+## Offline and sync behavior
+
+Task/cache changes and the outbox are committed as one local document. Sync is explicitly triggered and runs outside the UI thread; overlapping syncs and edits during replay are prevented. Each successful operation is acknowledged locally before the next is sent. A process interrupted during a send recovers that operation into **Needs review**.
+
+A lost response does not trigger automatic mutation retries. A creation might already exist on the desktop: the Sync screen asks the user to check before retrying. Editing an existing desktop task checks its cached editable fields against the current server version and stops on detected conflicting changes. This is a best-effort conflict check, not an atomic server revision check; the desktop can still change between read and write. Reliable deduplication and atomic conflict resolution require the server changes tracked in card 194.
+
+Desktop task creation currently sends the title only, matching the existing API. Add description, completion, and due date after that creation is synced. Desktop list moves/deletes, comment editing, full tag/checklist administration, automatic background sync, wireless pairing discovery, and full desktop feature parity are not implemented.
+
+## Build and verification
+
+Requires JDK 17+, Android SDK 35, and the Gradle wrapper included here. Android Studio's bundled JBR works. Set `sdk.dir` in your untracked `local.properties` or provide `ANDROID_HOME`.
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+.\gradlew.bat :app:assembleDebug :app:lintDebug
+.\gradlew.bat :app:connectedDebugAndroidTest
+```
+
+APK: `app/build/outputs/apk/debug/app-debug.apk`.
+
+To create the release variant:
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+.\gradlew.bat :app:assembleRelease
+```
+
+With a configured local signing key, this creates the distributable APK
+`app/build/outputs/apk/release/app-release.apk`. The release task fails before
+packaging if the local signing configuration is absent, rather than producing
+an accidentally unsigned artifact.
+
+### Local production signing
+
+The release signing key and `keystore.properties` are intentionally ignored by
+Git. Generate the key once, keep an encrypted off-device backup of both the
+`.jks` file and its passwords, then place the local configuration at the
+project root. A signed release build produces
+`app/build/outputs/apk/release/app-release.apk`; build an AAB with
+`./gradlew.bat :app:bundleRelease` for Google Play.
+
+Instrumentation tests run on a dedicated emulator and reset **that installation's** preferences. They cover local creation/editing, draft restoration, search, theme persistence, Today, connection UI, cached desktop reads, outbox acknowledgement, uncertain-delivery review, conflicting edits, small screens, larger fonts, and landscape editing. MockWebServer uses isolated fixture boards: the tests do not alter your real desktop workspace. See [validation notes](docs/VALIDATION.md) for actual executed results and their limits.
+
+## Source map
+
+- `Design.kt`: exact desktop palette tokens, native components, scalable line icons.
+- `MainActivity.kt`: native board, Today, Sync, Settings, task and connection sheets.
+- `WorkspaceModel.kt`: retained UI state, local tasks, cached boards, and outbox replay.
+- `QueueStore.kt`: atomic document persistence and encrypted credentials.
+- `TaskittyApi.kt`: authenticated transport with explicit workspace and no implicit mutation retry.
+- `CompanionTest.kt`: Android interaction and isolated network integration tests.
+
+`sync-core/` remains a standalone Rust protocol experiment. It is **not linked into this APK**; Android UI and the implemented queue logic are Kotlin. Production release signing, physical-device verification, broader accessibility auditing, and the desktop pairing/sync API extension remain separate release work.

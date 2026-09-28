@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Task 200 decision: trust user-installed CAs in addition to platform CAs, and
+     allow cleartext for Plain LAN mode (LAN addresses are dynamic and cannot be
+     enumerated in a domain config; the desktop UI makes Plain LAN an explicit
+     choice). The desktop companion endpoint's Encrypted TLS mode serves a
+     per-machine self-signed certificate (or a user-supplied one via tls_cert_path);
+     the phone pairs after the user installs that certificate once under
+     Settings → Security → Install certificates → CA. Certificate pinning was
+     rejected because no static pin can ship in an APK when every desktop mints its
+     own unique certificate. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
