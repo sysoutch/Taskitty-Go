@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 class ApiFailure(val status: Int, message: String) : IOException(message)
-data class DesktopWorkspace(val name: String, val path: String, val groupId: Long? = null)
+data class DesktopWorkspace(val name: String, val path: String, val groupId: Long? = null, val favorite: Boolean = false)
 data class DesktopWorkspaceGroup(val id: Long, val name: String, val icon: String?, val color: String?, val parentId: Long?)
 data class SharedWorkspace(val id: String, val name: String, val role: String, val revision: Long)
 class TaskittyApi(private val endpoint: String, private val token: String, private val workspace: String) {
@@ -24,13 +24,20 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
         return try {
             client.newCall(request).execute().use { r ->
                 val text = r.body?.string().orEmpty()
-                if (!r.isSuccessful) throw ApiFailure(r.code, when (r.code) {
+                if (!r.isSuccessful) {
+                    val serverError = runCatching { JSONObject(text).optString("error") }
+                        .getOrDefault("").replace(Regex("\\s+"), " ").trim().take(180)
+                    throw ApiFailure(r.code, when (r.code) {
                     401, 403 -> if (authenticated) "Connection not authorized. Pair this phone from the desktop, then use its device token." else "That pairing code is invalid, expired, or was already used."
                     404 -> if (path.startsWith("/v1/shared-workspaces/"))
-                        "The server does not provide the shared-board API yet. Deploy the current global-data-service build."
+                        "Shared service $endpoint returned 404 for $path" +
+                            serverError.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty() +
+                            ". Check that this exact service URL contains the selected workspace."
                     else "This item no longer exists on the desktop."
-                    else -> "Desktop returned ${r.code}. " + runCatching { JSONObject(text).optString("error") }.getOrDefault("").take(180)
+                    else -> "Service $endpoint returned ${r.code} for $path." +
+                        serverError.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
                 })
+                }
                 text
             }
         } catch (e: SSLException) {
@@ -42,7 +49,7 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
         val values = JSONArray(execute("POST", "/v1/workspaces"))
         return List(values.length()) { index -> values.getJSONObject(index) }.map { value ->
             DesktopWorkspace(value.optString("name", "Workspace"), value.getString("path"),
-                if (value.isNull("group_id") || !value.has("group_id")) null else value.getLong("group_id"))
+                if (value.isNull("group_id") || !value.has("group_id")) null else value.getLong("group_id"), value.optBoolean("favorite"))
         }
     }
     fun workspaceGroups(): List<DesktopWorkspaceGroup> {
@@ -60,6 +67,13 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
             SharedWorkspace(value.getString("id"), value.optString("name", "Shared workspace"), value.optString("role", "member"), value.optLong("revision", 0))
         }
     }
+    /** Password is exchanged over HTTPS for a bearer token and is never persisted. */
+    fun loginSharedService(email: String, password: String): String {
+        require(email.isNotBlank() && password.isNotEmpty()) { "Enter your account email and password." }
+        return JSONObject(execute("POST", "/v1/auth/login", JSONObject().put("email", email.trim()).put("password", password).toString(), authenticated = false))
+            .getString("token")
+            .also { require(it.isNotBlank()) { "Shared service returned an empty sign-in token." } }
+    }
     fun sharedBoards(sharedWorkspace: String): List<Board> {
         val boardIndex = JSONArray(execute("GET", "/v1/shared-workspaces/$sharedWorkspace/boards"))
         return List(boardIndex.length()) { boardIndex.getJSONObject(it).getLong("id") }.map { boardId ->
@@ -68,11 +82,22 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
                 TaskList(list.getLong("id"), list.optString("name"), list.optJSONArray("tasks").objects().map { task ->
                     TaskCard(
                         id = task.getLong("id"), listId = list.getLong("id"), name = task.optString("name"),
-                        description = task.optString("description"), done = task.optBoolean("done"), due = task.optString("due")
+                        description = task.optString("description"), done = task.optBoolean("done"), doing = task.optBoolean("doing"), onHold = task.optBoolean("on_hold"),
+                        due = task.optString("due"), tags = task.optJSONArray("tags").objects().map { it.optString("name") },
+                        comments = task.optInt("comment_count"), images = task.optJSONArray("images").objects().map(TaskImage::from)
                     )
                 })
             })
         }
+    }
+    fun sharedTask(sharedWorkspace: String, taskId: Long): JSONObject =
+        JSONObject(execute("GET", "/v1/shared-workspaces/$sharedWorkspace/tasks/$taskId"))
+    fun createSharedTask(sharedWorkspace: String, body: JSONObject): JSONObject =
+        JSONObject(execute("POST", "/v1/shared-workspaces/$sharedWorkspace/tasks", body.toString()))
+    fun updateSharedTask(sharedWorkspace: String, taskId: Long, body: JSONObject): JSONObject =
+        JSONObject(execute("PATCH", "/v1/shared-workspaces/$sharedWorkspace/tasks/$taskId", body.toString()))
+    fun deleteSharedWorkspace(sharedWorkspace: String) {
+        execute("DELETE", "/v1/workspaces/$sharedWorkspace")
     }
     fun pair(code: String, deviceName: String): String = JSONObject(execute("POST", "/v1/pair", JSONObject().put("code", code.replace("-", "")).put("deviceName", deviceName).toString(), false)).getString("token")
     fun boards() = JSONArray(execute("POST", "/v1/boards")).toBoards()

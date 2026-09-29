@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 
 class WorkspaceModel(app: Application) : AndroidViewModel(app) {
     val store = QueueStore(app)
@@ -26,8 +27,11 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
     var error: String? = null; private set
     var storageFailure = false; private set
     var onlineMode = false; private set
+    val onlineWorkspaceName get() = store.onlineWorkspaceName()
     private var nextId = -100L
     private var boardSource = "local"
+    /** Last shared-service revision rendered into [boards]. Zero forces one initial pull. */
+    private var onlineRevision = 0L
     init {
         onlineMode = store.connectionMode() == "online" && store.onlineWorkspace().isNotBlank()
         try {
@@ -39,6 +43,7 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
             selectedBoard = data?.optLong("selectedBoard", -1) ?: -1
             lastSync = data?.optLong("lastSync") ?: 0
             boardSource = data?.optString("boardSource", "local") ?: "local"
+            onlineRevision = data?.optLong("onlineRevision", 0) ?: 0
             val expectedSource = if (onlineMode) "online:${store.onlineWorkspace()}" else "desktop:${store.workspace()}"
             if (boardSource != expectedSource) {
                 boards = boards.filter { it.id < 0 }
@@ -56,7 +61,7 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
     private fun persist() {
         check(!storageFailure) { "Local storage needs attention. Saved data has not been replaced." }
         store.save(JSONObject().put("boards", JSONArray(boards.map { it.json() })).put("queue", JSONArray(queue.map { it.json() }))
-            .put("nextId", nextId).put("selectedBoard", selectedBoard).put("lastSync", lastSync).put("boardSource", boardSource).toString())
+            .put("nextId", nextId).put("selectedBoard", selectedBoard).put("lastSync", lastSync).put("boardSource", boardSource).put("onlineRevision", onlineRevision).toString())
     }
     fun select(id: Long) { selectedBoard = id; selectedList = 0; persist(); notifyChange() }
     fun visibleTasks(): List<TaskCard> = board?.lists.orEmpty().filter { selectedList == 0L || selectedList == it.id }.flatMap { it.tasks }.filter { t ->
@@ -66,11 +71,37 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
     }
     fun saveTask(existing: TaskCard?, name: String, description: String, listId: Long, done: Boolean, due: String) {
         require(!busy) { "Wait for sync to finish." }; check(!storageFailure)
-        require(!onlineMode) { "Shared workspaces are read-only on Android for now. Edit this task from Taskitty desktop." }
         require(name.trim().isNotEmpty()) { "Give your task a title." }
         require(boards.any { b -> b.lists.any { it.id == listId } }) { "Choose a list first." }
         require(existing?.pending != true) { "Sync or resolve this task's pending change first." }
         val remote = listId > 0
+        if (onlineMode) {
+            require(onlineRevision > 0) { "Refresh the shared workspace before editing." }
+            if (existing == null) {
+                require(description.isBlank() && !done && due.isBlank()) { "Create the shared task first, then add details after sync." }
+                val task = TaskCard(nextId, listId, name.trim(), pending = true)
+                val oldBoards = boards; val oldQueue = queue
+                boards = boards.map { b -> b.copy(lists = b.lists.map { l -> l.copy(tasks = l.tasks + if (l.id == listId) listOf(task) else emptyList()) }) }
+                queue = queue + QueueItem(method = "POST", path = "/v1/shared-workspaces/${store.onlineWorkspace()}/tasks", body = JSONObject().put("expected_revision", onlineRevision).put("list_id", listId).put("name", task.name).toString(), title = task.name)
+                nextId--
+                try { persist() } catch (e: Exception) { boards = oldBoards; queue = oldQueue; nextId++; throw e }
+                status = "Saved on this device. Ready to sync."; notifyChange(); return
+            }
+            require(existing.listId == listId) { "Moving shared tasks from Android is not supported yet." }
+            val patch = JSONObject().put("expected_revision", onlineRevision)
+            val base = JSONObject().put("name", existing.name).put("description", existing.description).put("done", existing.done).put("due", existing.due)
+            if (name.trim() != existing.name) patch.put("name", name.trim())
+            if (description != existing.description) patch.put("description", description)
+            if (done != existing.done) patch.put("done", done)
+            if (due != existing.due) patch.put("due", due)
+            if (patch.length() == 1) { status = "No task changes to save."; notifyChange(); return }
+            val task = existing.copy(name = name.trim(), description = description, done = done, due = due, pending = true)
+            val oldBoards = boards; val oldQueue = queue
+            boards = boards.map { b -> b.copy(lists = b.lists.map { l -> l.copy(tasks = l.tasks.map { if (it.id == task.id) task else it }) }) }
+            queue = queue + QueueItem(method = "PATCH", path = "/v1/shared-workspaces/${store.onlineWorkspace()}/tasks/${task.id}", body = patch.toString(), base = base.toString(), title = task.name)
+            try { persist() } catch (e: Exception) { boards = oldBoards; queue = oldQueue; throw e }
+            status = "Saved on this device. Ready to sync."; notifyChange(); return
+        }
         val task = (existing ?: TaskCard(nextId, listId, name)).copy(name = name.trim(), description = description,
             listId = listId, done = done, due = due, pending = remote)
         var nextQueue = queue
@@ -98,8 +129,16 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
     }
     fun resolve(item: QueueItem, retry: Boolean) {
         require(!busy)
-        if (retry) queue = queue.map { if (it.id == item.id) it.copy(state = "pending", lastError = null) else it }
-        else { queue = queue.filterNot { it.id == item.id }; if (queue.isEmpty()) boards = boards.filter { it.id < 0 } }
+        if (retry) queue = queue.map {
+            if (it.id != item.id) it
+            else if (onlineMode) it.copy(state = "pending", lastError = null, body = JSONObject(it.body).put("expected_revision", onlineRevision).toString())
+            else it.copy(state = "pending", lastError = null)
+        }
+        else {
+            queue = queue.filterNot { it.id == item.id }
+            if (onlineMode) onlineRevision = 0 // discard must pull the remote value, not retain the optimistic cache
+            else if (queue.isEmpty()) boards = boards.filter { it.id < 0 }
+        }
         persist(); notifyChange()
     }
     fun configure(endpoint: String, token: String, workspace: String) {
@@ -108,12 +147,12 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
         if (onlineMode || endpoint != store.endpoint() || workspace != store.workspace()) { boards = boards.filter { it.id < 0 }; selectedBoard = -1; lastSync = 0 }
         store.setConnection(endpoint, token, workspace); onlineMode = false; boardSource = "desktop:$workspace"; persist(); status = "Connection saved. Tap Sync to connect."; notifyChange()
     }
-    fun configureOnline(endpoint: String, token: String, workspace: String) {
+    fun configureOnline(endpoint: String, token: String, workspace: String, workspaceName: String) {
         require(!busy) { "Wait for the current sync to finish." }
         require(queue.isEmpty()) { "Resolve queued desktop changes before switching to a shared workspace." }
         val source = "online:$workspace"
         val changedWorkspace = !onlineMode || source != boardSource || endpoint != store.onlineEndpoint()
-        store.setOnlineConnection(endpoint, token, workspace)
+        store.setOnlineConnection(endpoint, token, workspace, workspaceName)
         onlineMode = true
         if (changedWorkspace) {
             boards = boards.filter { it.id < 0 }
@@ -125,9 +164,16 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
         }
         loadOnline()
     }
+    fun forgetOnlineWorkspace(id: String) {
+        require(queue.isEmpty()) { "Resolve pending shared changes before deleting a workspace." }
+        if (id == store.onlineWorkspace()) {
+            store.clearOnlineConnection(); onlineMode = false; onlineRevision = 0; boards = boards.filter { it.id < 0 }
+            selectedBoard = -1; selectedList = 0; boardSource = "local"; lastSync = 0; persist(); status = "Shared workspace deleted. Local tasks remain on this phone."; notifyChange()
+        }
+    }
     fun sync() {
         if (busy || storageFailure) return
-        if (onlineMode) { loadOnline(); return }
+        if (onlineMode) { if (queue.isEmpty()) loadOnline() else syncOnline(); return }
         if (store.endpoint().isBlank()) { status = "Connect your desktop in Settings to sync."; notifyChange(); return }
         if (store.workspace().isBlank()) { status = "Choose a registered workspace in Connection settings before syncing."; notifyChange(); return }
         busy = true; error = null; status = "Connecting to your desktop…"; notifyChange()
@@ -177,14 +223,22 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
         onlineMode = true; busy = true; error = null; status = "Loading shared workspace…"; notifyChange()
         viewModelScope.launch {
             try {
-                val fresh = withContext(Dispatchers.IO) {
-                    TaskittyApi(store.onlineEndpoint(), store.onlineToken(), "").sharedBoards(store.onlineWorkspace())
+                val loaded = withContext(Dispatchers.IO) {
+                    val api = TaskittyApi(store.onlineEndpoint(), store.onlineToken(), "")
+                    val shared = api.sharedWorkspaces().firstOrNull { it.id == store.onlineWorkspace() }
+                        ?: throw IOException("This shared workspace is no longer available.")
+                    Pair(shared, if (onlineRevision == shared.revision && boards.any { it.id > 0 }) null else api.sharedBoards(store.onlineWorkspace()))
                 }
-                boards = boards.filter { it.id < 0 } + fresh
-                selectedBoard = fresh.firstOrNull()?.id ?: -1
+                store.setOnlineWorkspaceName(loaded.first.name)
+                val fresh = loaded.second
+                if (fresh != null) {
+                    boards = boards.filter { it.id < 0 } + fresh
+                    selectedBoard = fresh.firstOrNull()?.id ?: -1
+                }
+                onlineRevision = loaded.first.revision
                 boardSource = "online:${store.onlineWorkspace()}"
                 lastSync = System.currentTimeMillis(); persist()
-                status = "Shared workspace loaded."
+                status = if (fresh == null) "Shared workspace is already up to date." else "Shared workspace updated."
             } catch (e: Exception) {
                 error = e.message ?: "Could not load the shared workspace."
                 status = "Shared workspace could not be loaded."
@@ -192,5 +246,70 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
                 busy = false; notifyChange()
             }
         }
+    }
+
+    /** Replays shared task edits with a field-level three-way merge. A clash on
+     * the same field is retained for the person to decide in Sync; disjoint
+     * remote fields are merged by retrying against the newest revision. */
+    private fun syncOnline() {
+        if (busy || storageFailure) return
+        busy = true; error = null; status = "Syncing shared changes…"; notifyChange()
+        viewModelScope.launch {
+            try {
+                val api = TaskittyApi(store.onlineEndpoint(), store.onlineToken(), "")
+                for (initial in queue.toList()) {
+                    if (initial.state != "pending") break
+                    var sending = initial.copy(state = "sending", attempts = initial.attempts + 1)
+                    queue = queue.map { if (it.id == sending.id) sending else it }; persist()
+                    try {
+                        val reply = if (sending.method == "POST") withContext(Dispatchers.IO) { api.createSharedTask(store.onlineWorkspace(), JSONObject(sending.body)) }
+                        else withContext(Dispatchers.IO) { api.updateSharedTask(store.onlineWorkspace(), sending.path.substringAfterLast('/').toLong(), JSONObject(sending.body)) }
+                        onlineRevision = reply.getLong("revision")
+                        if (sending.method == "POST") replaceSharedTask(sending.title, reply.getJSONObject("task"))
+                        else clearSharedPending(sending.path.substringAfterLast('/').toLong())
+                        queue = queue.filterNot { it.id == sending.id }; persist()
+                    } catch (failure: ApiFailure) {
+                        if (sending.method == "POST") {
+                            queue = queue.map { if (it.id == sending.id) it.copy(state = "review", lastError = "Shared task creation could not be confirmed. Check the shared board before retrying to avoid a duplicate.") else it }; persist(); break
+                        }
+                        if (failure.status != 409) throw failure
+                        val taskId = sending.path.substringAfterLast('/').toLong()
+                        val latest = withContext(Dispatchers.IO) { api.sharedTask(store.onlineWorkspace(), taskId) }
+                        onlineRevision = latest.getLong("revision")
+                        val remote = latest.getJSONObject("task"); val base = JSONObject(sending.base); val desired = JSONObject(sending.body)
+                        val changedKeys = desired.keys().asSequence().filter { it != "expected_revision" }.toList()
+                        fun jsonValue(value: JSONObject, key: String) = value.opt(key)?.toString() ?: "null"
+                        val conflict = changedKeys.any { key -> jsonValue(remote, key) != jsonValue(base, key) && jsonValue(remote, key) != jsonValue(desired, key) }
+                        if (conflict) {
+                            queue = queue.map { if (it.id == sending.id) it.copy(state = "review", lastError = "This task changed in the same field on another device. Choose Keep to retry your version, or Discard to pull the shared version.") else it }; persist(); break
+                        }
+                        val retry = JSONObject(sending.body).put("expected_revision", latest.getLong("revision"))
+                        sending = sending.copy(body = retry.toString())
+                        val reply = withContext(Dispatchers.IO) { api.updateSharedTask(store.onlineWorkspace(), taskId, retry) }
+                        onlineRevision = reply.getLong("revision")
+                        clearSharedPending(taskId)
+                        queue = queue.filterNot { it.id == sending.id }; persist()
+                    }
+                }
+                lastSync = System.currentTimeMillis(); persist()
+                status = if (queue.isEmpty()) "Shared changes synced." else "A shared change needs your review."
+            } catch (e: Exception) { error = e.message ?: "Could not sync shared changes."; status = "Shared changes remain safely on this device." }
+            finally { busy = false; notifyChange() }
+        }
+    }
+
+    private fun clearSharedPending(taskId: Long) {
+        boards = boards.map { board -> board.copy(lists = board.lists.map { list ->
+            list.copy(tasks = list.tasks.map { task -> if (task.id == taskId) task.copy(pending = false) else task })
+        }) }
+    }
+
+    private fun replaceSharedTask(title: String, remote: JSONObject) {
+        val created = TaskCard.from(remote).copy(pending = false)
+        // The temporary id is intentionally not sent to the server. Match the
+        // first pending creation by title/list and replace only that local row.
+        boards = boards.map { board -> board.copy(lists = board.lists.map { list ->
+            list.copy(tasks = list.tasks.map { task -> if (task.pending && task.id < 0 && task.listId == created.listId && task.name == title) created else task })
+        }) }
     }
 }

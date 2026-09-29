@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.Editable
@@ -14,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.*
+import android.util.Base64
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -151,6 +153,8 @@ class MainActivity : AppCompatActivity() {
             controls.addView(ui.card().apply {
                 addView(ui.text("SHARED ONLINE WORKSPACE", 10, true, p.strong).apply { letterSpacing = .12f })
                 addView(ui.gap(6))
+                addView(ui.text(model.onlineWorkspaceName, 19, true, p.text))
+                addView(ui.gap(4))
                 addView(ui.text(model.status, 13, color = p.soft))
                 model.error?.let { addView(ui.gap(6)); addView(ui.text(it, 13, color = 0xff9b243b.toInt())) }
             })
@@ -167,7 +171,9 @@ class MainActivity : AppCompatActivity() {
                 minimumHeight = dp(56); isClickable = true; isFocusable = true
                 contentDescription = "Choose board, ${b?.name ?: "none"}"; setOnClickListener { boardPicker() }
             }, lp(0).apply { weight = 1f; marginEnd = dp(14) })
-            addView(ui.button("New task", true, "plus") { openEditor() }.apply { isEnabled = !model.onlineMode && !model.busy && b?.lists?.isNotEmpty() == true }, lp(-2))
+            addView(ui.button("New task", true, "plus") {
+                openEditor()
+            }.apply { isEnabled = !model.busy && b?.lists?.isNotEmpty() == true }, lp(-2))
         })
         val finished = tasks.count { it.done }
         controls.addView(ui.text("${tasks.size - finished} open  ·  $finished completed", 13, color = p.soft))
@@ -196,7 +202,7 @@ class MainActivity : AppCompatActivity() {
         val emptyTitle = ui.text("", 21, true).apply { gravity = Gravity.CENTER }
         val emptyBody = ui.text("", 14, color = p.soft).apply { gravity = Gravity.CENTER }
         empty.addView(emptyTitle); empty.addView(ui.gap(8)); empty.addView(emptyBody)
-        if (!model.onlineMode) { empty.addView(ui.gap(18)); empty.addView(ui.button("Create a task", true, "plus") { openEditor() }) }
+        empty.addView(ui.gap(18)); empty.addView(ui.button("Create a task", true, "plus") { openEditor() })
         val emptyAdapter = SingleViewAdapter(empty)
         list.adapter = ConcatAdapter(SingleViewAdapter(controls), taskAdapter!!, emptyAdapter)
         fun update() {
@@ -260,12 +266,18 @@ class MainActivity : AppCompatActivity() {
         main.addView(ui.iconButton(if (task.done) "check" else "arrow", "Open ${task.name}") { openEditor(task) }, lp(dp(48), dp(48)).apply { marginStart = dp(8) })
         addView(main)
         if (task.description.isNotBlank()) addView(ui.text(task.description, 13, color = p.soft).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+        task.images.firstOrNull()?.let { image -> taskImageView(image, dp(144))?.let { addView(ui.gap(10)); addView(it) } }
         if (task.due.isNotBlank() || task.tags.isNotEmpty() || task.comments > 0) {
             addView(ui.gap(12)); addView(ui.text(listOfNotNull(task.due.takeIf { it.isNotBlank() }?.let { "Due ${it.take(10)}" },
                 task.tags.take(3).joinToString(" · ").ifBlank { null }, if (task.comments > 0) "${task.comments} comments" else null).joinToString("  ·  "), 12, color = p.soft))
         }
         isClickable = true; isFocusable = true; setOnClickListener { openEditor(task) }
     }
+    private fun taskImageView(image: TaskImage, height: Int): ImageView? = runCatching {
+        val bytes = Base64.decode(image.dataBase64, Base64.DEFAULT)
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        ImageView(this).apply { setImageBitmap(bitmap); scaleType = ImageView.ScaleType.CENTER_CROP; contentDescription = image.name; background = ui.shape(p.white, 12, p.line) }
+    }.getOrNull()?.also { it.layoutParams = lp(-1, height) }
     private fun boardPicker() {
         val sheet = sheet("Your boards", "Choose where you want to focus.")
         model.boards.forEach { b ->
@@ -367,7 +379,7 @@ class MainActivity : AppCompatActivity() {
         body.addView(ui.card().apply {
             addView(ui.text("Online shared service", 17, true)); addView(ui.gap(8))
             addView(ui.text(if(model.store.onlineWorkspace().isBlank()) "Connect directly to your shared Taskitty service." else model.store.onlineEndpoint(), 13, color = p.soft))
-            if(model.store.onlineWorkspace().isNotBlank()) { addView(ui.gap(6)); addView(ui.text(model.store.onlineWorkspace(), 12, color = p.soft)) }
+            if(model.store.onlineWorkspace().isNotBlank()) { addView(ui.gap(6)); addView(ui.text(model.onlineWorkspaceName, 12, color = p.soft)) }
             addView(ui.gap(16)); addView(ui.button("Online workspace settings", false, "cloud") { onlineConnectionDialog() })
         }); body.addView(ui.gap(22))
         body.addView(ui.text("Made for getting things done.", 17, true)); body.addView(ui.gap(8))
@@ -394,15 +406,22 @@ class MainActivity : AppCompatActivity() {
         val sheet = sheet("Online shared workspace", "Use the HTTPS service URL and bearer token from Taskitty shared workspaces.")
         fun field(label: String, value: String, hint: String): EditText { sheet.body.addView(ui.text(label, 12, true, p.soft)); sheet.body.addView(ui.gap(6)); return ui.input(hint, value).also { sheet.body.addView(it); sheet.body.addView(ui.gap(16)) } }
         val url = field("SERVICE URL", model.store.onlineEndpoint(), "https://taskitty.urage.net").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
+        val email = field("ACCOUNT EMAIL", "", "you@example.com").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO }
+        val password = field("ACCOUNT PASSWORD", "", "Not saved on this phone").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; isSaveEnabled = false }
         val token = field("BEARER TOKEN", "", "Paste a token or leave blank to retain it").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO }
         var selectedWorkspace = model.store.onlineWorkspace().takeIf { it.isNotBlank() }
+        var selectedWorkspaceName = model.store.onlineWorkspaceName()
+        var selectedWorkspaceOwner = false
         sheet.body.addView(ui.text("SHARED WORKSPACE", 12, true, p.soft)); sheet.body.addView(ui.gap(6))
         val choices = ui.column().apply { background = ui.shape(p.white, 14, p.line); setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        fun renderChoices(items: List<SharedWorkspace>) { choices.removeAllViews(); if (items.isEmpty()) { choices.addView(ui.text("No shared workspace is available for this account.", 13, color = p.soft).apply { setPadding(dp(10),dp(12),dp(10),dp(12)) }); return }; items.forEach { item -> val selected = item.id == selectedWorkspace; choices.addView(ui.row().apply { setPadding(dp(10),dp(9),dp(10),dp(9)); addView(ui.text(item.name, 14, selected, if(selected) p.strong else p.text), lp(0).apply { weight=1f }); addView(ui.text("${item.role} · r${item.revision}", 11, color=p.soft)); isClickable=true; setOnClickListener { selectedWorkspace=item.id; renderChoices(items) } }) } }
+        fun renderChoices(items: List<SharedWorkspace>) { choices.removeAllViews(); if (items.isEmpty()) { choices.addView(ui.text("No shared workspace is available for this account.", 13, color = p.soft).apply { setPadding(dp(10),dp(12),dp(10),dp(12)) }); return }; selectedWorkspaceOwner = items.firstOrNull { it.id == selectedWorkspace }?.role == "owner"; items.forEach { item -> val selected = item.id == selectedWorkspace; choices.addView(ui.row().apply { setPadding(dp(10),dp(9),dp(10),dp(9)); addView(ui.text(item.name, 14, selected, if(selected) p.strong else p.text), lp(0).apply { weight=1f }); addView(ui.text("${item.role} · r${item.revision}", 11, color=p.soft)); isClickable=true; setOnClickListener { selectedWorkspace=item.id; selectedWorkspaceName=item.name; selectedWorkspaceOwner=item.role == "owner"; renderChoices(items) } }) } }
         renderChoices(emptyList()); sheet.body.addView(choices); sheet.body.addView(ui.gap(12))
         val feedback = ui.text("Load workspaces after entering the service URL and token.", 13, color = p.soft); sheet.body.addView(feedback); sheet.body.addView(ui.gap(10))
+        sheet.body.addView(ui.button("Sign in with email", false, "lock") { val endpoint=url.text.toString().trim().trimEnd('/'); val account=email.text.toString().trim(); val secret=password.text.toString(); if (!endpoint.startsWith("https://") || account.isBlank() || secret.isBlank()) { feedback.text="Enter an HTTPS service URL, account email, and password."; return@button }; feedback.text="Signing in…"; lifecycleScope.launch { runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, "", "").loginSharedService(account, secret) } }.onSuccess { signedToken -> token.setText(signedToken); password.setText(""); feedback.text="Signed in. Load shared workspaces, choose one, then save it." }.onFailure { password.setText(""); feedback.text=it.message ?: "Could not sign in." } } })
+        sheet.body.addView(ui.gap(10))
         sheet.body.addView(ui.button("Load shared workspaces", false, "cloud") { val endpoint=url.text.toString().trim().trimEnd('/'); val secret=token.text.toString().trim().ifBlank { model.store.onlineToken() }; if (!endpoint.startsWith("https://") || secret.isBlank()) { feedback.text="Enter an HTTPS service URL and bearer token first."; return@button }; feedback.text="Loading shared workspaces…"; lifecycleScope.launch { runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, secret, "").sharedWorkspaces() } }.onSuccess { renderChoices(it); feedback.text="Choose the shared workspace to use." }.onFailure { feedback.text=it.message ?: "Could not load shared workspaces." } } })
-        sheet.body.addView(ui.gap(10)); sheet.body.addView(ui.button("Use shared workspace", true, "check") { try { val endpoint = url.text.toString().trim().trimEnd('/'); require(endpoint.startsWith("https://")) { "Shared services must use HTTPS." }; val secret = token.text.toString().trim().ifBlank { model.store.onlineToken() }; require(secret.isNotBlank()) { "Paste the shared-service bearer token." }; require(!selectedWorkspace.isNullOrBlank()) { "Load and choose a shared workspace." }; model.configureOnline(endpoint, secret, selectedWorkspace!!); sheet.dialog.dismiss(); navigate("Boards") } catch(e: Exception) { feedback.text=e.message ?: "Could not save online connection." } })
+        sheet.body.addView(ui.gap(10)); sheet.body.addView(ui.button("Delete selected online workspace", false, "trash") { val endpoint=url.text.toString().trim().trimEnd('/'); val secret=token.text.toString().trim().ifBlank { model.store.onlineToken() }; val id=selectedWorkspace; if (!selectedWorkspaceOwner || id.isNullOrBlank()) { feedback.text="Choose an owner-owned shared workspace to delete."; return@button }; MaterialAlertDialogBuilder(this).setTitle("Delete shared workspace?").setMessage("This permanently removes '$selectedWorkspaceName' from the service for every member. Local SQLite files are not deleted.").setNegativeButton("Cancel", null).setPositiveButton("Delete") { _, _ -> lifecycleScope.launch { runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, secret, "").deleteSharedWorkspace(id) } }.onSuccess { model.forgetOnlineWorkspace(id); feedback.text="Deleted shared workspace."; sheet.dialog.dismiss(); render() }.onFailure { feedback.text=it.message ?: "Could not delete shared workspace." } } }.show() })
+        sheet.body.addView(ui.gap(10)); sheet.body.addView(ui.button("Use shared workspace", true, "check") { try { val endpoint = url.text.toString().trim().trimEnd('/'); require(endpoint.startsWith("https://")) { "Shared services must use HTTPS." }; val secret = token.text.toString().trim().ifBlank { model.store.onlineToken() }; require(secret.isNotBlank()) { "Paste the shared-service bearer token." }; require(!selectedWorkspace.isNullOrBlank()) { "Load and choose a shared workspace." }; model.configureOnline(endpoint, secret, selectedWorkspace!!, selectedWorkspaceName); sheet.dialog.dismiss(); navigate("Boards") } catch(e: Exception) { feedback.text=e.message ?: "Could not save online connection." } })
         sheet.dialog.show()
     }
     private fun connectionDialog() {
@@ -427,7 +446,7 @@ class MainActivity : AppCompatActivity() {
             }
             val byId = groups.associateBy { it.id }
             val nameCounts = workspaces.groupingBy { it.name }.eachCount()
-            fun label(ws: DesktopWorkspace) = if ((nameCounts[ws.name] ?: 0) > 1) "${ws.name} — ${ws.path}" else ws.name
+            fun label(ws: DesktopWorkspace) = (if (ws.favorite) "★ " else "") + if ((nameCounts[ws.name] ?: 0) > 1) "${ws.name} — ${ws.path}" else ws.name
             fun select(path: String) { selectedWorkspacePath = path; renderWorkspaceTree(groups, workspaces) }
             fun workspaceRow(ws: DesktopWorkspace, depth: Int): View {
                 val selected = selectedWorkspacePath == ws.path
@@ -460,11 +479,11 @@ class MainActivity : AppCompatActivity() {
                 workspaceTree.addView(folderRow(group, depth))
                 if (collapsedFolders.contains(group.id)) return
                 byId.values.filter { it.parentId == group.id }.forEach { addFolder(it, depth + 1, visited) }
-                workspaces.filter { it.groupId == group.id }.forEach { workspaceTree.addView(workspaceRow(it, depth + 1)) }
+                workspaces.filter { it.groupId == group.id }.sortedBy { !it.favorite }.forEach { workspaceTree.addView(workspaceRow(it, depth + 1)) }
             }
             groups.filter { it.parentId == null || byId[it.parentId] == null }.forEach { addFolder(it, 0, mutableSetOf()) }
             val known = groups.map { it.id }.toSet()
-            workspaces.filter { it.groupId == null || !known.contains(it.groupId) }.forEach { workspaceTree.addView(workspaceRow(it, 0)) }
+            workspaces.filter { it.groupId == null || !known.contains(it.groupId) }.sortedBy { !it.favorite }.forEach { workspaceTree.addView(workspaceRow(it, 0)) }
         }
         val savedWorkspace = model.store.workspace().takeIf { it.isNotBlank() }?.let { DesktopWorkspace(it.substringAfterLast('\\').substringBeforeLast('.'), it) }
         if (savedWorkspace != null) renderWorkspaceTree(emptyList(), listOf(savedWorkspace))
@@ -527,22 +546,25 @@ class MainActivity : AppCompatActivity() {
         val lists = containing?.lists.orEmpty()
         if(lists.isEmpty()) { message("This board has no lists. Add a list on your desktop and refresh."); return }
         val remoteNew = task == null && containing!!.id > 0
-        val sheet = sheet(if(task == null) "A new little to-do." else "Task details", if(remoteNew) "Create a title now. Add details after the first sync." else "Give your next step a little clarity.")
+        val readOnly = false
+        val sheet = sheet(if(task == null) "A new little to-do." else "Task details", if(model.onlineMode && task != null) "Shared edits are saved locally, then revision-checked and merged when fields do not overlap." else if(remoteNew) "Create a title now. Add details after the first sync." else "Give your next step a little clarity.")
         editor = sheet.dialog
         val name = ui.input("What needs doing?", restored?.getString("name") ?: task?.name.orEmpty())
         val description = ui.input("Notes, links, or a little context…", restored?.getString("description") ?: task?.description.orEmpty(), true)
         fun label(text: String) { sheet.body.addView(ui.text(text, 11, true, p.soft)); sheet.body.addView(ui.gap(7)) }
-        label("TASK TITLE"); sheet.body.addView(name); sheet.body.addView(ui.gap(18))
+        label("TASK TITLE"); sheet.body.addView(name); name.isEnabled = !readOnly; sheet.body.addView(ui.gap(18))
         label("LIST")
         val list = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, lists.map { it.name })
             minimumHeight = dp(52); background = ui.shape(p.white,14,p.line)
             setSelection(lists.indexOfFirst { it.id == (restored?.getLong("list") ?: task?.listId ?: model.selectedList) }.coerceAtLeast(0))
-            isEnabled = task == null || task.listId < 0
+            isEnabled = !readOnly && (task == null || task.listId < 0)
             contentDescription = "Task list"
         }
         sheet.body.addView(list); sheet.body.addView(ui.gap(18))
-        label("DESCRIPTION"); sheet.body.addView(description); description.isEnabled = !remoteNew
+        label("DESCRIPTION"); sheet.body.addView(description); description.isEnabled = !remoteNew && !readOnly
+        if (task?.tags?.isNotEmpty() == true) { sheet.body.addView(ui.gap(18)); label("TAGS"); sheet.body.addView(ui.text(task.tags.joinToString("  ·  "), 14, color = p.soft)) }
+        if (task?.images?.isNotEmpty() == true) { sheet.body.addView(ui.gap(18)); label("IMAGES"); task.images.forEach { image -> taskImageView(image, dp(200))?.let { sheet.body.addView(it); sheet.body.addView(ui.gap(10)) } } }
         sheet.body.addView(ui.gap(18))
         var due = restored?.getString("due") ?: task?.due.orEmpty()
         var draftDone = restored?.getBoolean("done") ?: task?.done ?: false
@@ -555,13 +577,13 @@ class MainActivity : AppCompatActivity() {
             val d = runCatching { LocalDate.parse(due.take(10)) }.getOrDefault(LocalDate.now())
             DatePickerDialog(this, { _, y, m, day -> due = LocalDate.of(y,m+1,day).atStartOfDay().toInstant(ZoneOffset.UTC).toString(); dateText.text = "Due ${due.take(10)}"; remember() }, d.year,d.monthValue-1,d.dayOfMonth).show()
         }
-        date.isEnabled = !remoteNew
+        date.isEnabled = !remoteNew && !readOnly
         sheet.body.addView(date)
-        if(!remoteNew) sheet.body.addView(ui.button("Clear due date") { due = ""; dateText.text = "Add due date"; remember() })
-        val done = CheckBox(this).apply { text = "Mark as completed"; isChecked = restored?.getBoolean("done") ?: task?.done ?: false; minHeight = dp(48); setTextColor(p.text); buttonTintList = ColorStateList.valueOf(p.strong); isEnabled = !remoteNew }
+        if(!remoteNew && !readOnly) sheet.body.addView(ui.button("Clear due date") { due = ""; dateText.text = "Add due date"; remember() })
+        val done = CheckBox(this).apply { text = "Mark as completed"; isChecked = restored?.getBoolean("done") ?: task?.done ?: false; minHeight = dp(48); setTextColor(p.text); buttonTintList = ColorStateList.valueOf(p.strong); isEnabled = !remoteNew && !readOnly }
         sheet.body.addView(done); sheet.body.addView(ui.gap(12))
         val error = ui.text("", 13, color = 0xff9b243b.toInt()); sheet.body.addView(error)
-        sheet.body.addView(ui.button(if(task == null) "Create task" else "Save changes", true, "check") {
+        if (!readOnly) sheet.body.addView(ui.button(if(task == null) "Create task" else "Save changes", true, "check") {
             try {
                 model.saveTask(task, name.text.toString(), description.text.toString(), lists[list.selectedItemPosition].id, done.isChecked, due)
                 draft = null; sheet.dialog.dismiss(); message("Saved on this device")

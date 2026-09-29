@@ -22,13 +22,13 @@ White cards and warm dark text are shared across the themes. The desktop cat ass
 
 ## Using the app
 
-- **Boards:** choose a saved board, filter by list or completion, search titles/descriptions/tags, and open a task. The entire board scrolls so controls do not trap the task list on short screens.
+- **Boards:** choose a saved board, filter by list or completion, search titles/descriptions/tags, and open a task. Shared mode identifies the current workspace by its human-readable service name; its UUID stays internal to the connection. Shared task cards and details show descriptions, workflow state, due dates, tags, comment counts, and up to four bounded image previews. The entire board scrolls so controls do not trap the task list on short screens.
 - **Personal:** a device-local board with To do, In progress, and Done lists. Create/edit/move/complete/delete tasks and set due dates without a server. Moving a local task and marking it complete are separate explicit actions. Personal tasks are not automatically uploaded.
 - **Today:** due and overdue unfinished tasks across all saved boards.
-- **Sync:** refresh full desktop boards and send ordered pending changes. View readable errors, retry after review, or discard queued changes.
-- **Settings:** choose Yellow, Orange, or Blue; configure the desktop address, bearer token, and explicit registered workspace path.
+- **Sync:** use revision-aware pulls for shared workspaces (unchanged revisions keep the on-device board cache) and send ordered pending changes. View readable errors, retry after review, or discard queued changes.
+- **Settings:** choose Yellow, Orange, or Blue; configure the desktop address, bearer token, and explicit registered workspace path. The desktop picker retains nested workspace groups and puts favorite workspaces first with a star.
   On a trusted Wi-Fi, Scan finds opt-in desktop companion endpoints and Pair this phone exchanges the one-time desktop code for a device token; Load workspaces then presents the registered workspaces as a picker.
-- **Shared online workspace:** in Settings, enter the HTTPS shared-service URL and bearer token, load the available shared workspaces, choose one, then tap **Use shared workspace**. Android loads its boards directly from the shared service instead of the desktop companion. This first Android shared mode is deliberately read-only: task edits remain disabled until the service has authenticated task-mutation and conflict-resolution endpoints.
+- **Shared online workspace:** in Settings, enter the HTTPS shared-service URL and bearer token, load the available shared workspaces, choose one, then tap **Use shared workspace**. Android keeps that workspace's service name for the Boards and Settings views while its UUID is used only for API requests. Android checks the shared revision before downloading boards, so an unchanged workspace is not fetched again. New shared tasks are queued title-only, and existing title, description, due date, and completion edits are revision-checked field patches. Disjoint concurrent fields merge automatically; a same-field clash stays in Sync for an explicit Keep/Discard decision. Shared moves, deletes, comments, tags, checklists, and attachments remain follow-up work.
 
 The task editor supports title, description, due date, and completion. Unsaved drafts survive activity recreation, and dismissing an edited draft asks whether to keep editing. Lists and details on desktop boards remain available after restarting offline.
 

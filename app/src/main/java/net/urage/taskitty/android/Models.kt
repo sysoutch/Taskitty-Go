@@ -4,21 +4,27 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+data class TaskImage(val name: String, val mime: String, val dataBase64: String) {
+    fun json() = JSONObject().put("name", name).put("mime", mime).put("data_base64", dataBase64)
+    companion object { fun from(o: JSONObject) = TaskImage(o.optString("name", "Image"), o.optString("mime"), o.optString("data_base64")) }
+}
+
 data class TaskCard(
     val id: Long, val listId: Long, val name: String, val description: String = "",
     val done: Boolean = false, val doing: Boolean = false, val onHold: Boolean = false,
     val due: String = "", val tags: List<String> = emptyList(), val comments: Int = 0,
-    val pending: Boolean = false
+    val pending: Boolean = false, val images: List<TaskImage> = emptyList()
 ) {
     fun json() = JSONObject().put("id", id).put("list_id", listId).put("name", name)
         .put("description", description).put("done", done).put("doing", doing).put("on_hold", onHold)
         .put("due_datetime", due).put("tags", JSONArray(tags.map { JSONObject().put("name", it) }))
-        .put("comment_count", comments).put("pending", pending)
+        .put("comment_count", comments).put("pending", pending).put("images", JSONArray(images.map { it.json() }))
     companion object {
         fun from(o: JSONObject) = TaskCard(o.getLong("id"), o.getLong("list_id"), o.optString("name"),
             o.string("description"), o.optBoolean("done"), o.optBoolean("doing"), o.optBoolean("on_hold"),
-            o.string("due_datetime"), o.optJSONArray("tags").objects().map { it.optString("name") },
-            o.optJSONArray("comments")?.length() ?: o.optInt("comment_count"), o.optBoolean("pending"))
+            if (o.has("due")) o.string("due") else o.string("due_datetime"), o.optJSONArray("tags").objects().map { it.optString("name") },
+            o.optJSONArray("comments")?.length() ?: o.optInt("comment_count"), o.optBoolean("pending"),
+            o.optJSONArray("images").objects().map(TaskImage::from))
     }
 }
 data class TaskList(val id: Long, val name: String, val tasks: List<TaskCard> = emptyList()) {

@@ -42,6 +42,8 @@ class QueueStore(context: Context) {
     fun workspace() = prefs.getString("workspace", "").orEmpty()
     fun onlineEndpoint() = prefs.getString("online_endpoint", "https://taskitty.urage.net").orEmpty()
     fun onlineWorkspace() = prefs.getString("online_workspace", "").orEmpty()
+    /** A display label is stored separately; the UUID above is protocol-only. */
+    fun onlineWorkspaceName() = prefs.getString("online_workspace_name", "").orEmpty().ifBlank { "Shared workspace" }
     /** Older installs that already chose a shared workspace should continue in shared mode. */
     fun connectionMode() = prefs.getString("connection_mode", if (onlineWorkspace().isBlank()) "desktop" else "online").orEmpty()
     fun onlineToken(): String {
@@ -49,11 +51,17 @@ class QueueStore(context: Context) {
         val parts = encrypted.split(":")
         return Cipher.getInstance("AES/GCM/NoPadding").run { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP))); String(doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8) }
     }
-    fun setOnlineConnection(endpoint: String, token: String, workspace: String) {
+    fun setOnlineConnection(endpoint: String, token: String, workspace: String, workspaceName: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val encrypted = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-        check(prefs.edit().putString("online_endpoint", endpoint).putString("online_workspace", workspace)
+        check(prefs.edit().putString("online_endpoint", endpoint).putString("online_workspace", workspace).putString("online_workspace_name", workspaceName.trim().ifBlank { "Shared workspace" })
             .putString("online_secret", encrypted).putString("connection_mode", "online").commit()) { "Could not save shared workspace connection" }
+    }
+    fun setOnlineWorkspaceName(name: String) {
+        prefs.edit().putString("online_workspace_name", name.trim().ifBlank { "Shared workspace" }).apply()
+    }
+    fun clearOnlineConnection() {
+        prefs.edit().remove("online_workspace").remove("online_workspace_name").remove("online_secret").putString("connection_mode", "desktop").apply()
     }
     fun migrateLegacyToken() {
         val legacy = prefs.getString("token", null) ?: return
