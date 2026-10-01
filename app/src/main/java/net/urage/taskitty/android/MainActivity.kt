@@ -403,26 +403,205 @@ class MainActivity : AppCompatActivity() {
         return Sheet(dialog, body)
     }
     private fun onlineConnectionDialog() {
-        val sheet = sheet("Online shared workspace", "Use the HTTPS service URL and bearer token from Taskitty shared workspaces.")
-        fun field(label: String, value: String, hint: String): EditText { sheet.body.addView(ui.text(label, 12, true, p.soft)); sheet.body.addView(ui.gap(6)); return ui.input(hint, value).also { sheet.body.addView(it); sheet.body.addView(ui.gap(16)) } }
-        val url = field("SERVICE URL", model.store.onlineEndpoint(), "https://taskitty.urage.net").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
-        val email = field("ACCOUNT EMAIL", "", "you@example.com").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO }
-        val password = field("ACCOUNT PASSWORD", "", "Not saved on this phone").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; isSaveEnabled = false }
-        val token = field("BEARER TOKEN", "", "Paste a token or leave blank to retain it").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO }
+        val sheet = sheet("Online shared workspace", "Sign in to your Taskitty shared workspace service.")
+        fun field(label: String, value: String, hint: String): EditText {
+            sheet.body.addView(ui.text(label, 12, true, p.soft))
+            sheet.body.addView(ui.gap(6))
+            return ui.input(hint, value).also { sheet.body.addView(it); sheet.body.addView(ui.gap(16)) }
+        }
+        val url = field("SERVICE URL", model.store.onlineEndpoint(), "https://taskitty.urage.net").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val feedback = ui.text("", 13, color = p.soft)
+        var authenticatedToken = ""
         var selectedWorkspace = model.store.onlineWorkspace().takeIf { it.isNotBlank() }
         var selectedWorkspaceName = model.store.onlineWorkspaceName()
         var selectedWorkspaceOwner = false
-        sheet.body.addView(ui.text("SHARED WORKSPACE", 12, true, p.soft)); sheet.body.addView(ui.gap(6))
-        val choices = ui.column().apply { background = ui.shape(p.white, 14, p.line); setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        fun renderChoices(items: List<SharedWorkspace>) { choices.removeAllViews(); if (items.isEmpty()) { choices.addView(ui.text("No shared workspace is available for this account.", 13, color = p.soft).apply { setPadding(dp(10),dp(12),dp(10),dp(12)) }); return }; selectedWorkspaceOwner = items.firstOrNull { it.id == selectedWorkspace }?.role == "owner"; items.forEach { item -> val selected = item.id == selectedWorkspace; choices.addView(ui.row().apply { setPadding(dp(10),dp(9),dp(10),dp(9)); addView(ui.text(item.name, 14, selected, if(selected) p.strong else p.text), lp(0).apply { weight=1f }); addView(ui.text("${item.role} · r${item.revision}", 11, color=p.soft)); isClickable=true; setOnClickListener { selectedWorkspace=item.id; selectedWorkspaceName=item.name; selectedWorkspaceOwner=item.role == "owner"; renderChoices(items) } }) } }
-        renderChoices(emptyList()); sheet.body.addView(choices); sheet.body.addView(ui.gap(12))
-        val feedback = ui.text("Load workspaces after entering the service URL and token.", 13, color = p.soft); sheet.body.addView(feedback); sheet.body.addView(ui.gap(10))
-        sheet.body.addView(ui.button("Sign in with email", false, "lock") { val endpoint=url.text.toString().trim().trimEnd('/'); val account=email.text.toString().trim(); val secret=password.text.toString(); if (!endpoint.startsWith("https://") || account.isBlank() || secret.isBlank()) { feedback.text="Enter an HTTPS service URL, account email, and password."; return@button }; feedback.text="Signing in…"; lifecycleScope.launch { runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, "", "").loginSharedService(account, secret) } }.onSuccess { signedToken -> token.setText(signedToken); password.setText(""); feedback.text="Signed in. Load shared workspaces, choose one, then save it." }.onFailure { password.setText(""); feedback.text=it.message ?: "Could not sign in." } } })
+        val signedOut = ui.column()
+        signedOut.addView(ui.text("ACCOUNT EMAIL", 12, true, p.soft))
+        signedOut.addView(ui.gap(6))
+        val email = ui.input("you@example.com", "").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        signedOut.addView(email)
+        signedOut.addView(ui.gap(16))
+        signedOut.addView(ui.text("ACCOUNT PASSWORD", 12, true, p.soft))
+        signedOut.addView(ui.gap(6))
+        val password = ui.input("Password", "").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            isSaveEnabled = false
+        }
+        signedOut.addView(password)
+        signedOut.addView(ui.gap(14))
+        signedOut.addView(ui.text("REMEMBER ON THIS DEVICE", 12, true, p.soft))
+        val remember = android.widget.RadioGroup(this).apply { orientation = android.widget.RadioGroup.VERTICAL }
+        val rememberIds = mapOf("none" to View.generateViewId(), "email" to View.generateViewId(), "email_password" to View.generateViewId())
+        listOf("none" to "Do not save email or password", "email" to "Save email", "email_password" to "Save email and password").forEach { (mode, label) ->
+            remember.addView(android.widget.RadioButton(this).apply {
+                id = rememberIds.getValue(mode)
+                text = label
+                textSize = 14f
+                setTextColor(p.text)
+            })
+        }
+        remember.check(rememberIds.getValue("none"))
+        signedOut.addView(remember)
+        signedOut.addView(ui.gap(12))
+        sheet.body.addView(signedOut)
+        val signedIn = ui.column()
+        val signedInLabel = ui.text("Signed in", 14, true, p.strong)
+        signedIn.addView(signedInLabel)
+        signedIn.addView(ui.gap(10))
+        sheet.body.addView(signedIn)
+        signedIn.visibility = View.GONE
+        sheet.body.addView(ui.text("SHARED WORKSPACE", 12, true, p.soft))
+        sheet.body.addView(ui.gap(6))
+        val choices = ui.column().apply {
+            background = ui.shape(p.white, 14, p.line)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        fun renderChoices(items: List<SharedWorkspace>) {
+            choices.removeAllViews()
+            selectedWorkspaceOwner = items.firstOrNull { it.id == selectedWorkspace }?.role == "owner"
+            if (items.isEmpty()) {
+                choices.addView(ui.text("No shared workspace loaded.", 13, color = p.soft).apply { setPadding(dp(10), dp(12), dp(10), dp(12)) })
+                return
+            }
+            items.forEach { item ->
+                val selected = item.id == selectedWorkspace
+                choices.addView(ui.row().apply {
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    addView(ui.text(item.name, 14, selected, if (selected) p.strong else p.text), lp(0).apply { weight = 1f })
+                    addView(ui.text(item.role + " · r" + item.revision, 11, color = p.soft))
+                    isClickable = true
+                    setOnClickListener {
+                        selectedWorkspace = item.id
+                        selectedWorkspaceName = item.name
+                        selectedWorkspaceOwner = item.role == "owner"
+                        renderChoices(items)
+                    }
+                })
+            }
+        }
+        renderChoices(emptyList())
+        sheet.body.addView(choices)
+        sheet.body.addView(ui.gap(12))
+        sheet.body.addView(feedback)
         sheet.body.addView(ui.gap(10))
-        sheet.body.addView(ui.button("Load shared workspaces", false, "cloud") { val endpoint=url.text.toString().trim().trimEnd('/'); val secret=token.text.toString().trim().ifBlank { model.store.onlineToken() }; if (!endpoint.startsWith("https://") || secret.isBlank()) { feedback.text="Enter an HTTPS service URL and bearer token first."; return@button }; feedback.text="Loading shared workspaces…"; lifecycleScope.launch { runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, secret, "").sharedWorkspaces() } }.onSuccess { renderChoices(it); feedback.text="Choose the shared workspace to use." }.onFailure { feedback.text=it.message ?: "Could not load shared workspaces." } } })
-        sheet.body.addView(ui.gap(10)); sheet.body.addView(ui.button("Delete selected online workspace", false, "trash") { val endpoint=url.text.toString().trim().trimEnd('/'); val secret=token.text.toString().trim().ifBlank { model.store.onlineToken() }; val id=selectedWorkspace; if (!selectedWorkspaceOwner || id.isNullOrBlank()) { feedback.text="Choose an owner-owned shared workspace to delete."; return@button }; MaterialAlertDialogBuilder(this).setTitle("Delete shared workspace?").setMessage("This permanently removes '$selectedWorkspaceName' from the service for every member. Local SQLite files are not deleted.").setNegativeButton("Cancel", null).setPositiveButton("Delete") { _, _ -> lifecycleScope.launch { runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, secret, "").deleteSharedWorkspace(id) } }.onSuccess { model.forgetOnlineWorkspace(id); feedback.text="Deleted shared workspace."; sheet.dialog.dismiss(); render() }.onFailure { feedback.text=it.message ?: "Could not delete shared workspace." } } }.show() })
-        sheet.body.addView(ui.gap(10)); sheet.body.addView(ui.button("Use shared workspace", true, "check") { try { val endpoint = url.text.toString().trim().trimEnd('/'); require(endpoint.startsWith("https://")) { "Shared services must use HTTPS." }; val secret = token.text.toString().trim().ifBlank { model.store.onlineToken() }; require(secret.isNotBlank()) { "Paste the shared-service bearer token." }; require(!selectedWorkspace.isNullOrBlank()) { "Load and choose a shared workspace." }; model.configureOnline(endpoint, secret, selectedWorkspace!!, selectedWorkspaceName); sheet.dialog.dismiss(); navigate("Boards") } catch(e: Exception) { feedback.text=e.message ?: "Could not save online connection." } })
+        fun serviceUrl(): String = url.text.toString().trim().trimEnd('/')
+        fun loadWorkspaces() {
+            val endpoint = serviceUrl()
+            if (!endpoint.startsWith("https://") || authenticatedToken.isBlank()) {
+                feedback.text = "Sign in to an HTTPS service first."
+                return
+            }
+            feedback.text = "Loading shared workspaces…"
+            lifecycleScope.launch {
+                runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, authenticatedToken, "").sharedWorkspaces() } }
+                    .onSuccess { renderChoices(it); feedback.text = "Choose the shared workspace to use." }
+                    .onFailure { feedback.text = it.message ?: "Could not load shared workspaces." }
+            }
+        }
+        fun showSignedIn(account: String) {
+            signedOut.visibility = View.GONE
+            signedIn.visibility = View.VISIBLE
+            url.isEnabled = false
+            signedInLabel.text = if (account.isBlank()) "Signed in" else "Signed in as " + account
+            password.setText("")
+            loadWorkspaces()
+        }
+        fun showSignedOut() {
+            authenticatedToken = ""
+            signedOut.visibility = View.VISIBLE
+            signedIn.visibility = View.GONE
+            url.isEnabled = true
+            renderChoices(emptyList())
+            feedback.text = "Sign in to load shared workspaces."
+        }
+        signedOut.addView(ui.button("Sign in with email", true, "lock") {
+            val endpoint = serviceUrl()
+            val account = email.text.toString().trim()
+            val secret = password.text.toString()
+            val mode = rememberIds.entries.firstOrNull { it.value == remember.checkedRadioButtonId }?.key ?: "none"
+            if (!endpoint.startsWith("https://") || account.isBlank() || secret.isBlank()) {
+                feedback.text = "Enter an HTTPS service URL, account email, and password."
+                return@button
+            }
+            feedback.text = "Signing in…"
+            lifecycleScope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val token = TaskittyApi(endpoint, "", "").loginSharedService(account, secret)
+                        model.store.saveOnlineLogin(endpoint, account, secret, mode)
+                        model.store.saveOnlineToken(endpoint, token)
+                        token
+                    }
+                }.onSuccess { authenticatedToken = it; showSignedIn(account) }
+                    .onFailure { feedback.text = it.message ?: "Could not sign in." }
+                password.setText("")
+            }
+        })
+        signedIn.addView(ui.button("Sign out", false, "logout") {
+            runCatching { model.signOutOnlineService() }
+                .onSuccess { authenticatedToken = ""; showSignedOut(); render() }
+                .onFailure { feedback.text = it.message ?: "Could not sign out." }
+        })
+        signedIn.addView(ui.gap(10))
+        signedIn.addView(ui.button("Refresh workspaces", false, "refresh") { loadWorkspaces() })
+        sheet.body.addView(ui.button("Delete selected online workspace", false, "trash") {
+            val id = selectedWorkspace
+            if (!selectedWorkspaceOwner || id.isNullOrBlank() || authenticatedToken.isBlank()) {
+                feedback.text = "Choose an owner-owned shared workspace to delete."
+                return@button
+            }
+            val endpoint = serviceUrl()
+            val secret = authenticatedToken
+            MaterialAlertDialogBuilder(this).setTitle("Delete shared workspace?")
+                .setMessage("This permanently removes '" + selectedWorkspaceName + "' from the service for every member. Local SQLite files are not deleted.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Delete") { _, _ ->
+                    lifecycleScope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) { TaskittyApi(endpoint, secret, "").deleteSharedWorkspace(id) }
+                            model.forgetOnlineWorkspace(id)
+                        }.onSuccess { sheet.dialog.dismiss(); render() }
+                            .onFailure { feedback.text = it.message ?: "Could not delete shared workspace." }
+                    }
+                }.show()
+        })
+        sheet.body.addView(ui.gap(10))
+        sheet.body.addView(ui.button("Use shared workspace", true, "check") {
+            try {
+                val endpoint = serviceUrl()
+                require(endpoint.startsWith("https://")) { "Shared services must use HTTPS." }
+                require(authenticatedToken.isNotBlank()) { "Sign in first." }
+                require(!selectedWorkspace.isNullOrBlank()) { "Load and choose a shared workspace." }
+                model.configureOnline(endpoint, authenticatedToken, selectedWorkspace!!, selectedWorkspaceName)
+                sheet.dialog.dismiss()
+                navigate("Boards")
+            } catch (e: Exception) {
+                feedback.text = e.message ?: "Could not save online connection."
+            }
+        })
+        showSignedOut()
         sheet.dialog.show()
+        lifecycleScope.launch {
+            val endpoint = serviceUrl()
+            runCatching { withContext(Dispatchers.IO) { Pair(model.store.onlineToken(), model.store.rememberedOnlineLogin()) } }
+                .onSuccess { (token, login) ->
+                    if (!sheet.dialog.isShowing || serviceUrl() != endpoint) return@onSuccess
+                    login?.takeIf { it.endpoint == endpoint }?.let {
+                        email.setText(it.email)
+                        password.setText(it.password.orEmpty())
+                        remember.check(rememberIds[it.mode] ?: rememberIds.getValue("none"))
+                    }
+                    if (token.isNotBlank()) {
+                        authenticatedToken = token
+                        showSignedIn(login?.takeIf { it.endpoint == endpoint }?.email.orEmpty())
+                    }
+                }.onFailure { feedback.text = it.message ?: "Could not read saved connection." }
+        }
     }
     private fun connectionDialog() {
         val sheet = sheet("Connect your desktop", "Use the connection details from Taskitty Rust.")

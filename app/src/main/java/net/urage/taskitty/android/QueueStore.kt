@@ -5,20 +5,23 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONArray
+import org.json.JSONObject
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+data class RememberedOnlineLogin(val endpoint: String, val email: String, val password: String?, val mode: String)
+
 /** Cache and outbox are committed together. Credentials are encrypted with an Android Keystore key. */
 class QueueStore(context: Context) {
     private val prefs = context.getSharedPreferences("taskitty_queue", Context.MODE_PRIVATE)
     private val alias = "taskitty-connection"
-    private fun key(): SecretKey {
+    private fun key(keyAlias: String = alias): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        return (ks.getKey(alias, null) as? SecretKey) ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
-            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        return (ks.getKey(keyAlias, null) as? SecretKey) ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
             generateKey()
         }
@@ -51,6 +54,37 @@ class QueueStore(context: Context) {
         val parts = encrypted.split(":")
         return Cipher.getInstance("AES/GCM/NoPadding").run { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP))); String(doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8) }
     }
+    fun saveOnlineToken(endpoint: String, token: String) {
+        require(token.isNotBlank()) { "Sign in with your account first." }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        val encrypted = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        check(prefs.edit().putString("online_endpoint", endpoint).putString("online_secret", encrypted).commit()) { "Could not save shared-service sign-in" }
+    }
+    /** Email and optional password live only in a separate Keystore-encrypted value. */
+    fun rememberedOnlineLogin(): RememberedOnlineLogin? {
+        val encrypted = prefs.getString("online_login_secret", null) ?: return null
+        val parts = encrypted.split(":", limit = 2)
+        require(parts.size == 2) { "Saved sign-in details are invalid." }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.DECRYPT_MODE, key("taskitty-online-login"), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
+        }
+        val value = JSONObject(String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8))
+        return RememberedOnlineLogin(value.getString("endpoint"), value.getString("email"), value.optString("password").takeIf { it.isNotEmpty() }, value.getString("mode"))
+    }
+    fun saveOnlineLogin(endpoint: String, email: String, password: String, mode: String) {
+        require(mode in setOf("none", "email", "email_password")) { "Choose what to remember." }
+        if (mode == "none") {
+            check(prefs.edit().remove("online_login_secret").commit()) { "Could not clear saved sign-in details" }
+            return
+        }
+        require(email.isNotBlank()) { "Enter your account email." }
+        if (mode == "email_password") require(password.isNotEmpty()) { "Enter your account password." }
+        val value = JSONObject().put("endpoint", endpoint).put("email", email.trim()).put("mode", mode)
+        if (mode == "email_password") value.put("password", password)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key("taskitty-online-login")) }
+        val encrypted = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(value.toString().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        check(prefs.edit().putString("online_login_secret", encrypted).commit()) { "Could not save sign-in details" }
+    }
     fun setOnlineConnection(endpoint: String, token: String, workspace: String, workspaceName: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val encrypted = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
@@ -61,7 +95,10 @@ class QueueStore(context: Context) {
         prefs.edit().putString("online_workspace_name", name.trim().ifBlank { "Shared workspace" }).apply()
     }
     fun clearOnlineConnection() {
-        prefs.edit().remove("online_workspace").remove("online_workspace_name").remove("online_secret").putString("connection_mode", "desktop").apply()
+        check(prefs.edit().remove("online_workspace").remove("online_workspace_name").remove("online_secret").putString("connection_mode", "desktop").commit()) { "Could not sign out of the shared service" }
+    }
+    fun clearOnlineWorkspaceSelection() {
+        check(prefs.edit().remove("online_workspace").remove("online_workspace_name").putString("connection_mode", "desktop").commit()) { "Could not clear the shared workspace selection" }
     }
     fun migrateLegacyToken() {
         val legacy = prefs.getString("token", null) ?: return

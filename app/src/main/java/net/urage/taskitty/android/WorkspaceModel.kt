@@ -167,9 +167,21 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
     fun forgetOnlineWorkspace(id: String) {
         require(queue.isEmpty()) { "Resolve pending shared changes before deleting a workspace." }
         if (id == store.onlineWorkspace()) {
-            store.clearOnlineConnection(); onlineMode = false; onlineRevision = 0; boards = boards.filter { it.id < 0 }
+            store.clearOnlineWorkspaceSelection(); onlineMode = false; onlineRevision = 0; boards = boards.filter { it.id < 0 }
             selectedBoard = -1; selectedList = 0; boardSource = "local"; lastSync = 0; persist(); status = "Shared workspace deleted. Local tasks remain on this phone."; notifyChange()
         }
+    }
+    fun signOutOnlineService() {
+        require(!busy) { "Wait for the current sync to finish." }
+        require(queue.isEmpty()) { "Resolve pending changes before signing out." }
+        val wasOnline = onlineMode
+        store.clearOnlineConnection()
+        if (wasOnline) {
+            onlineMode = false; onlineRevision = 0; boards = boards.filter { it.id < 0 }
+            selectedBoard = -1; selectedList = 0; lastSync = 0
+            boardSource = store.workspace().takeIf { it.isNotBlank() }?.let { "desktop:$it" } ?: "local"; persist()
+        }
+        status = "Signed out of the shared service."; notifyChange()
     }
     fun sync() {
         if (busy || storageFailure) return
