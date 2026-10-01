@@ -28,7 +28,7 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
                     val serverError = runCatching { JSONObject(text).optString("error") }
                         .getOrDefault("").replace(Regex("\\s+"), " ").trim().take(180)
                     throw ApiFailure(r.code, when (r.code) {
-                    401, 403 -> if (authenticated) "Connection not authorized. Pair this phone from the desktop, then use its device token." else "That pairing code is invalid, expired, or was already used."
+                    401, 403 -> if (r.code == 403 && serverError.isNotBlank()) serverError else if (authenticated) "Connection not authorized. Pair this phone from the desktop, then use its device token." else "That pairing code is invalid, expired, or was already used."
                     404 -> if (path.startsWith("/v1/shared-workspaces/"))
                         "Shared service $endpoint returned 404 for $path" +
                             serverError.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty() +
@@ -103,5 +103,8 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
     fun boards() = JSONArray(execute("POST", "/v1/boards")).toBoards()
     fun board(id: Long) = JSONArray().put(JSONObject(execute("POST", "/v1/boards/$id"))).toBoards().first()
     fun task(id: Long) = JSONObject(execute("POST", "/v1/tasks/$id")).getJSONObject("task")
+    fun automationWorker(): JSONObject = JSONObject(execute("GET", "/v1/automation/worker"))
+    fun saveAutomationWorker(config: JSONObject): JSONObject = JSONObject(execute("POST", "/v1/automation/worker", config.toString()))
+    fun runAutomationWorker(taskId: Long?): JSONObject = JSONObject(execute("POST", "/v1/automation/worker/run", JSONObject().put("task_id", taskId ?: JSONObject.NULL).toString()))
     fun replay(item: QueueItem) = JSONObject(execute(item.method, item.path, item.body)).getLong("id")
 }

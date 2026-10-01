@@ -31,6 +31,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -375,6 +376,12 @@ class MainActivity : AppCompatActivity() {
             if(model.store.workspace().isNotBlank()) { addView(ui.gap(6)); addView(ui.text(model.store.workspace().substringAfterLast('\\'), 12, color = p.soft)) }
             addView(ui.gap(16)); addView(ui.button("Connection settings", false, "desktop") { connectionDialog() })
         }); body.addView(ui.gap(22))
+        body.addView(ui.text("Automation", 20, true)); body.addView(ui.gap(12))
+        body.addView(ui.card().apply {
+            addView(ui.text("Cline task worker", 17, true)); addView(ui.gap(8))
+            addView(ui.text("Set the desktop provider and model, schedule a task interval, or start a specific task from this phone.", 13, color = p.soft))
+            addView(ui.gap(16)); addView(ui.button("Worker settings", false, "settings") { automationDialog() })
+        }); body.addView(ui.gap(22))
         body.addView(ui.text("Shared online workspace", 20, true)); body.addView(ui.gap(12))
         body.addView(ui.card().apply {
             addView(ui.text("Online shared service", 17, true)); addView(ui.gap(8))
@@ -387,6 +394,102 @@ class MainActivity : AppCompatActivity() {
         body.addView(ui.gap(18)); body.addView(ui.text("Taskitty Android  ·  0.2.0", 12, color = p.soft))
     }
     private data class Sheet(val dialog: BottomSheetDialog, val body: LinearLayout)
+    private fun automationDialog() {
+        val sheet = sheet("Cline task worker", "Your paired desktop runs Cline in the project linked to its Taskitty workspace.")
+        val endpoint = model.store.endpoint()
+        if (endpoint.isBlank() || model.store.token().isBlank() || model.store.workspace().isBlank()) {
+            sheet.body.addView(ui.text("Connect and pair your desktop first.", 14, color = p.soft))
+            sheet.body.addView(ui.gap(16)); sheet.body.addView(ui.button("Connection settings", false, "desktop") { sheet.dialog.dismiss(); connectionDialog() })
+            sheet.dialog.show(); return
+        }
+        val api = TaskittyApi(endpoint, model.store.token(), model.store.workspace())
+        val feedback = ui.text("Loading desktop worker settings…", 13, color = p.soft)
+        fun field(label: String, hint: String): EditText {
+            sheet.body.addView(ui.text(label, 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+            return ui.input(hint, "").also { sheet.body.addView(it); sheet.body.addView(ui.gap(14)) }
+        }
+        val project = field("PROJECT DIRECTORY", "C:\\Files\\github\\my-project")
+        val workspace = field("TASKITTY WORKSPACE", model.store.workspace()).apply { setText(model.store.workspace()); isEnabled = false }
+        val provider = field("CLINE PROVIDER", "lmstudio")
+        val modelField = field("MODEL", "unsloth/qwen3.8-27b")
+        val interval = field("RUN EVERY", "60").apply { inputType = InputType.TYPE_CLASS_NUMBER }
+        val intervalUnit = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Minutes", "Hours", "Days"))
+            minimumHeight = dp(52); background = ui.shape(p.white, 14, p.line)
+            contentDescription = "Schedule interval unit"
+        }
+        sheet.body.addView(intervalUnit); sheet.body.addView(ui.gap(14))
+        val schedule = CheckBox(this).apply { text = "Enable interval schedule"; setTextColor(p.text); buttonTintList = ColorStateList.valueOf(p.strong) }
+        val autoApprove = CheckBox(this).apply { text = "Auto approve Cline actions"; setTextColor(p.text); buttonTintList = ColorStateList.valueOf(p.strong) }
+        sheet.body.addView(schedule); sheet.body.addView(autoApprove)
+        sheet.body.addView(ui.gap(8)); sheet.body.addView(ui.text("The desktop API server must stay running. Cline credentials stay on the desktop. The project must contain taskitty.json for this workspace.", 12, color = p.soft))
+        sheet.body.addView(ui.gap(16)); sheet.body.addView(feedback); sheet.body.addView(ui.gap(12))
+        fun refresh() {
+            lifecycleScope.launch {
+                runCatching { withContext(Dispatchers.IO) { api.automationWorker() } }.onSuccess { data ->
+                    val config = data.getJSONObject("config"); val status = data.getJSONObject("status")
+                    project.setText(config.optString("project_dir")); provider.setText(config.optString("provider")); modelField.setText(config.optString("model"))
+                    val minutes = config.optLong("interval_minutes", 60)
+                    val unit = if (minutes % 1440L == 0L) 2 else if (minutes % 60L == 0L) 1 else 0
+                    intervalUnit.setSelection(unit); interval.setText((minutes / listOf(1L, 60L, 1440L)[unit]).toString())
+                    schedule.isChecked = config.optBoolean("schedule_enabled"); autoApprove.isChecked = config.optBoolean("auto_approve")
+                    feedback.text = if (status.optBoolean("running")) "Working on task #${status.optLong("active_task_id")}" else status.optString("last_error").ifBlank { "Worker idle" }
+                }.onFailure { feedback.text = it.message ?: "Could not load worker settings." }
+            }
+        }
+        sheet.body.addView(ui.button("Save worker settings", true, "check") {
+            val minutes = interval.text.toString().toLongOrNull()?.let { amount ->
+                val factor = listOf(1L, 60L, 1440L)[intervalUnit.selectedItemPosition.coerceIn(0, 2)]
+                if (amount > Long.MAX_VALUE / factor) null else amount * factor
+            }
+            if (minutes == null || minutes < 5 || minutes > 525600) { feedback.text = "Enter an interval from 5 minutes to one year."; return@button }
+            val config = JSONObject().put("project_dir", project.text.toString().trim()).put("workspace", workspace.text.toString())
+                .put("provider", provider.text.toString().trim()).put("model", modelField.text.toString().trim())
+                .put("interval_minutes", minutes).put("schedule_enabled", schedule.isChecked).put("auto_approve", autoApprove.isChecked)
+            lifecycleScope.launch {
+                feedback.text = "Saving…"
+                runCatching { withContext(Dispatchers.IO) { api.saveAutomationWorker(config) } }
+                    .onSuccess { feedback.text = "Worker settings saved on the desktop." }
+                    .onFailure { feedback.text = it.message ?: "Could not save worker settings." }
+            }
+        })
+        sheet.body.addView(ui.gap(10))
+        val taskId = ui.input("Task ID", "").apply { inputType = InputType.TYPE_CLASS_NUMBER }
+        val cachedTasks = if (model.onlineMode) emptyList() else model.boards.flatMap { it.lists }.flatMap { it.tasks }.filter { it.id > 0 && !it.done }
+        if (cachedTasks.isNotEmpty()) {
+            sheet.body.addView(ui.text("CHOOSE A CACHED TASK", 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+            val taskPicker = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                    listOf("Choose a task…") + cachedTasks.map { "#${it.id}  ${it.name.take(55)}" })
+                minimumHeight = dp(52); background = ui.shape(p.white, 14, p.line)
+                contentDescription = "Cached Taskitty task"
+            }
+            sheet.body.addView(taskPicker); sheet.body.addView(ui.gap(14))
+            taskPicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (position > 0) taskId.setText(cachedTasks[position - 1].id.toString())
+                }
+            }
+        }
+        sheet.body.addView(ui.text("SPECIFIC TASK ID", 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+        sheet.body.addView(taskId); sheet.body.addView(ui.gap(14))
+        fun runTask(id: Long?) {
+            lifecycleScope.launch {
+                feedback.text = "Starting Cline…"
+                runCatching { withContext(Dispatchers.IO) { api.runAutomationWorker(id) } }
+                    .onSuccess { feedback.text = if (id == null) "Cline started for the next eligible task." else "Cline started for task #$id." }
+                    .onFailure { feedback.text = it.message ?: "Could not start Cline." }
+            }
+        }
+        sheet.body.addView(ui.button("Run this task", false, "arrow") {
+            val id = taskId.text.toString().toLongOrNull()
+            if (id == null || id <= 0) feedback.text = "Enter a valid task ID." else runTask(id)
+        })
+        sheet.body.addView(ui.gap(8)); sheet.body.addView(ui.button("Run next eligible task", false, "arrow") { runTask(null) })
+        sheet.body.addView(ui.gap(8)); sheet.body.addView(ui.button("Refresh worker status", false, "sync") { refresh() })
+        sheet.dialog.show(); refresh()
+    }
     private fun sheet(title: String, subtitle: String): Sheet {
         val dialog = BottomSheetDialog(this)
         val body = ui.column().apply { setPadding(dp(24), dp(16), dp(24), dp(32)); setBackgroundColor(p.rail) }
