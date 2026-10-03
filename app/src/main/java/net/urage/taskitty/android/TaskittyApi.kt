@@ -15,6 +15,12 @@ data class DesktopWorkspace(val name: String, val path: String, val groupId: Lon
 data class DesktopWorkspaceGroup(val id: Long, val name: String, val icon: String?, val color: String?, val parentId: Long?)
 data class SharedWorkspace(val id: String, val name: String, val role: String, val revision: Long)
 class TaskittyApi(private val endpoint: String, private val token: String, private val workspace: String) {
+    init {
+        // Pairing and workspace discovery intentionally have no selected
+        // workspace yet, so the transport policy cannot infer its mode here.
+        // The online-connection store separately enforces HTTPS.
+        EndpointPolicy.desktop(endpoint)
+    }
     private val client = OkHttpClient.Builder().retryOnConnectionFailure(false).followRedirects(false)
         .connectTimeout(8, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
     private fun execute(method: String, path: String, raw: String = "{}", authenticated: Boolean = true): String {
@@ -105,6 +111,7 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
     fun task(id: Long) = JSONObject(execute("POST", "/v1/tasks/$id")).getJSONObject("task")
     fun automationWorker(): JSONObject = JSONObject(execute("GET", "/v1/automation/worker"))
     fun saveAutomationWorker(config: JSONObject): JSONObject = JSONObject(execute("POST", "/v1/automation/worker", config.toString()))
-    fun runAutomationWorker(taskId: Long?): JSONObject = JSONObject(execute("POST", "/v1/automation/worker/run", JSONObject().put("task_id", taskId ?: JSONObject.NULL).toString()))
+    fun runAutomationWorker(taskId: Long?, prompt: String? = null): JSONObject = JSONObject(execute("POST", "/v1/automation/worker/run",
+        JSONObject().put("task_id", taskId ?: JSONObject.NULL).put("prompt", prompt ?: JSONObject.NULL).toString()))
     fun replay(item: QueueItem) = JSONObject(execute(item.method, item.path, item.body)).getLong("id")
 }

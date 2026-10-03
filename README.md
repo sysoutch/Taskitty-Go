@@ -53,7 +53,7 @@ Tokens are encrypted using Android Keystore and excluded from backup/device tran
 
 The desktop companion endpoint offers two transports, both usable from this stock build:
 
-- **Plain LAN** (`http://<desktop>:38474`): cleartext HTTP for a trusted network. The manifest enables cleartext app-wide because LAN addresses are dynamic and cannot be enumerated in a domain config; the desktop UI makes Plain LAN an explicit choice, so no phone-side step is needed.
+- **Plain LAN** (`http://<desktop>:38474`): cleartext HTTP for a trusted network. The manifest permits it because LAN addresses are dynamic and cannot be enumerated in a domain config, but the connection core independently accepts plaintext only for literal RFC1918 IPv4 addresses on port `38474`; arbitrary hosts, paths, and ports require HTTPS.
 - **Encrypted TLS** (`https://<desktop>:38474`): the desktop serves a per-machine self-signed certificate (or your own via `tls_cert_path`). Android 7+ apps ignore user-installed CAs by default, so this app ships a network security config that also trusts **user** CAs: copy `api-companion-cert.pem` to the phone and add it once under *Settings → Security → Install certificates → CA*.
 
 Certificate pinning was rejected for the stock app: every desktop mints its own unique certificate on first TLS enable (and users may swap in their own), so no static pin can ship in an APK; dynamic pinning would need protocol changes on both sides, while pairing already authenticates with a one-time code plus per-device bearer tokens.

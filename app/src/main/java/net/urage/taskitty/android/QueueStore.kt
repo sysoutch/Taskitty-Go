@@ -35,9 +35,10 @@ class QueueStore(context: Context) {
         }
     }
     fun setConnection(endpoint: String, token: String, workspace: String) {
+        val safeEndpoint = EndpointPolicy.desktop(endpoint)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
-        check(prefs.edit().putString("endpoint", endpoint).putString("workspace", workspace).putString("connection_mode", "desktop")
+        check(prefs.edit().putString("endpoint", safeEndpoint).putString("workspace", workspace).putString("connection_mode", "desktop")
             .putString("secret", Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP))
             .remove("token").commit()) { "Could not save connection on this device" }
     }
@@ -55,10 +56,11 @@ class QueueStore(context: Context) {
         return Cipher.getInstance("AES/GCM/NoPadding").run { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP))); String(doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8) }
     }
     fun saveOnlineToken(endpoint: String, token: String) {
+        val safeEndpoint = EndpointPolicy.shared(endpoint)
         require(token.isNotBlank()) { "Sign in with your account first." }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val encrypted = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-        check(prefs.edit().putString("online_endpoint", endpoint).putString("online_secret", encrypted).commit()) { "Could not save shared-service sign-in" }
+        check(prefs.edit().putString("online_endpoint", safeEndpoint).putString("online_secret", encrypted).commit()) { "Could not save shared-service sign-in" }
     }
     /** Email and optional password live only in a separate Keystore-encrypted value. */
     fun rememberedOnlineLogin(): RememberedOnlineLogin? {
@@ -86,9 +88,10 @@ class QueueStore(context: Context) {
         check(prefs.edit().putString("online_login_secret", encrypted).commit()) { "Could not save sign-in details" }
     }
     fun setOnlineConnection(endpoint: String, token: String, workspace: String, workspaceName: String) {
+        val safeEndpoint = EndpointPolicy.shared(endpoint)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val encrypted = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-        check(prefs.edit().putString("online_endpoint", endpoint).putString("online_workspace", workspace).putString("online_workspace_name", workspaceName.trim().ifBlank { "Shared workspace" })
+        check(prefs.edit().putString("online_endpoint", safeEndpoint).putString("online_workspace", workspace).putString("online_workspace_name", workspaceName.trim().ifBlank { "Shared workspace" })
             .putString("online_secret", encrypted).putString("connection_mode", "online").commit()) { "Could not save shared workspace connection" }
     }
     fun setOnlineWorkspaceName(name: String) {
