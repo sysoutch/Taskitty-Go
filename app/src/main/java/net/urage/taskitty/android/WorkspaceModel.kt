@@ -127,6 +127,31 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
         require(!busy && !task.pending && task.listId < 0) { "Only local tasks can be deleted here." }
         boards = boards.map { b -> b.copy(lists = b.lists.map { l -> l.copy(tasks = l.tasks.filterNot { it.id == task.id }) }) }; persist(); notifyChange()
     }
+    /** Deletes a desktop task optimistically, then replays the authenticated
+     * delete in queue order. Shared workspaces deliberately stay excluded:
+     * their API does not expose the same delete/revision contract yet. */
+    fun deleteDesktopTask(task: TaskCard) {
+        require(!busy && !task.pending && !onlineMode && task.id > 0 && task.listId > 0) {
+            "Only synced desktop tasks can be deleted here."
+        }
+        require(store.workspace().isNotBlank()) { "Set an explicit desktop workspace before deleting a synced task." }
+        val oldBoards = boards
+        val oldQueue = queue
+        boards = boards.map { board ->
+            board.copy(lists = board.lists.map { list ->
+                list.copy(tasks = list.tasks.filterNot { it.id == task.id })
+            })
+        }
+        queue = queue + QueueItem(
+            method = "DELETE",
+            path = "/v1/tasks/${task.id}",
+            body = "{}",
+            title = "Delete ${task.name}"
+        )
+        try { persist() } catch (e: Exception) { boards = oldBoards; queue = oldQueue; throw e }
+        status = "Deleted on this device. Ready to sync."
+        notifyChange()
+    }
     fun resolve(item: QueueItem, retry: Boolean) {
         require(!busy)
         if (retry) queue = queue.map {

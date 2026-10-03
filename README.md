@@ -32,7 +32,7 @@ White cards and warm dark text are shared across the themes. The desktop cat ass
 
 **Automation:** Settings → Cline task worker controls the paired desktop worker over the **Encrypted TLS** companion transport; Plain LAN connections cannot use worker controls. It can save the project directory, provider, model, interval, and auto-approval choice; start a specific Taskitty task by ID or the next eligible task; and refresh status. Cline executes in the desktop API process, so that server must stay running. Save settings before starting a task. The project must have `taskitty.json` pointing to the selected desktop workspace.
 
-The task editor supports title, description, due date, and completion. Unsaved drafts survive activity recreation, and dismissing an edited draft asks whether to keep editing. Lists and details on desktop boards remain available after restarting offline.
+The task editor supports title, description, due date, completion, and an explicit **Delete from desktop** action for synced desktop tasks. The deletion is first queued locally and requires a confirmation; shared online workspaces deliberately do not offer it yet because their API lacks equivalent revision-aware deletion. Unsaved drafts survive activity recreation, and dismissing an edited draft asks whether to keep editing. Lists and details on desktop boards remain available after restarting offline.
 
 ## Desktop connection
 
@@ -64,7 +64,7 @@ Task/cache changes and the outbox are committed as one local document. Sync is e
 
 A lost response does not trigger automatic mutation retries. A creation might already exist on the desktop: the Sync screen asks the user to check before retrying. Editing an existing desktop task checks its cached editable fields against the current server version and stops on detected conflicting changes. This is a best-effort conflict check, not an atomic server revision check; the desktop can still change between read and write. Reliable deduplication and atomic conflict resolution require the server changes tracked in card 194.
 
-Desktop task creation currently sends the title only, matching the existing API. Add description, completion, and due date after that creation is synced. Desktop list moves/deletes, comment editing, full tag/checklist administration, automatic background sync, wireless pairing discovery, and full desktop feature parity are not implemented.
+Desktop task creation currently sends the title only, matching the existing API. Add description, completion, and due date after that creation is synced. Existing desktop tasks can be deleted through the ordered outbox after an explicit confirmation. A failed or interrupted delete is retained in **Needs review** rather than retried automatically, since the desktop may already have applied it. Desktop list moves, comment editing, full tag/checklist administration, automatic background sync, wireless pairing discovery, and full desktop feature parity are not implemented.
 
 ## Build and verification
 

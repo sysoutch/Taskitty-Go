@@ -948,6 +948,15 @@ class MainActivity : AppCompatActivity() {
                     .setNegativeButton("Keep task", null).setPositiveButton("Delete") { _, _ -> action { model.deleteLocal(task); draft = null; sheet.dialog.dismiss() } }.show()
             })
         }
+        if(task != null && task.listId > 0 && !model.onlineMode) {
+            sheet.body.addView(ui.gap(12)); sheet.body.addView(ui.button("Delete from desktop", false, "trash") {
+                MaterialAlertDialogBuilder(this).setTitle("Delete this synced task?")
+                    .setMessage("This removes the task from this phone now and queues its deletion on your paired desktop. Open Sync to review any delivery problem.")
+                    .setNegativeButton("Keep task", null)
+                    .setPositiveButton("Delete") { _, _ -> action { model.deleteDesktopTask(task); draft = null; sheet.dialog.dismiss() } }
+                    .show()
+            })
+        }
         val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { remember(); draft?.putBoolean("done", done.isChecked) }
