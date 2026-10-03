@@ -84,21 +84,24 @@ class MainActivity : AppCompatActivity() {
     private fun navigate(page: String) { model.page = page; render() }
     private fun message(text: String) = Snackbar.make(root, text, Snackbar.LENGTH_LONG).show()
     private fun action(block: () -> Unit) { try { block() } catch (e: Exception) { message(e.message ?: "Something went wrong. Please try again.") } }
-    /** Reads only an image URI held by the foreground clipboard. Bytes are not
+    /** Reads one content URI held by the foreground clipboard. Bytes are not
      * persisted or added to the offline queue: an attachment needs a live,
      * paired desktop confirmation. */
-    private fun clipboardImage(): Pair<String, ByteArray> {
+    private fun clipboardFile(): Pair<String, ByteArray> {
         val clipboard = getSystemService(ClipboardManager::class.java)
-        require(clipboard.hasPrimaryClip()) { "Copy an image first." }
+        require(clipboard.hasPrimaryClip()) { "Copy an image or file first." }
         val uri: Uri = clipboard.primaryClip?.getItemAt(0)?.uri
-            ?: throw IllegalArgumentException("The clipboard item is not an image file.")
+            ?: throw IllegalArgumentException("The clipboard item is not a file Android can upload.")
         val mime = contentResolver.getType(uri).orEmpty().lowercase(Locale.ROOT)
         val extension = when (mime) {
             "image/png" -> "png"
             "image/jpeg", "image/jpg" -> "jpg"
             "image/webp" -> "webp"
             "image/gif" -> "gif"
-            else -> throw IllegalArgumentException("Only PNG, JPEG, WebP, or GIF clipboard images are supported.")
+            "application/pdf" -> "pdf"
+            "text/plain" -> "txt"
+            "application/zip" -> "zip"
+            else -> "bin"
         }
         val limit = 20 * 1024 * 1024
         val bytes = contentResolver.openInputStream(uri)?.use { input ->
@@ -113,9 +116,9 @@ class MainActivity : AppCompatActivity() {
                 output.write(buffer, 0, read)
             }
             output.toByteArray()
-        } ?: throw IllegalArgumentException("Android could not read that clipboard image.")
-        require(bytes.isNotEmpty()) { "The clipboard image is empty." }
-        return "clipboard-image-${System.currentTimeMillis()}.$extension" to bytes
+        } ?: throw IllegalArgumentException("Android could not read that clipboard file.")
+        require(bytes.isNotEmpty()) { "The clipboard file is empty." }
+        return "clipboard-file-${System.currentTimeMillis()}.$extension" to bytes
     }
 
     private fun render() {
@@ -973,11 +976,11 @@ class MainActivity : AppCompatActivity() {
         }
         val error = ui.text("", 13, color = 0xff9b243b.toInt()); sheet.body.addView(error)
         if (task != null && task.id > 0 && task.listId > 0 && !model.onlineMode) {
-            val attach = ui.button("Attach clipboard image", false, "image") {}
+            val attach = ui.button("Attach clipboard file", false, "image") {}
             attach.setOnClickListener {
-                runCatching { clipboardImage() }.onSuccess { (name, bytes) ->
+                runCatching { clipboardFile() }.onSuccess { (name, bytes) ->
                     attach.isEnabled = false
-                    error.setTextColor(p.soft); error.text = "Uploading clipboard image to your paired desktop…"
+                            error.setTextColor(p.soft); error.text = "Uploading clipboard file to your paired desktop…"
                     lifecycleScope.launch {
                         runCatching {
                             withContext(Dispatchers.IO) {
@@ -990,10 +993,10 @@ class MainActivity : AppCompatActivity() {
                             model.sync()
                         }.onFailure { e ->
                             attach.isEnabled = true
-                            error.setTextColor(0xff9b243b.toInt()); error.text = e.message ?: "Could not upload the clipboard image."
+                            error.setTextColor(0xff9b243b.toInt()); error.text = e.message ?: "Could not upload the clipboard file."
                         }
                     }
-                }.onFailure { e -> error.text = e.message ?: "Could not read the clipboard image." }
+                }.onFailure { e -> error.text = e.message ?: "Could not read the clipboard file." }
             }
             sheet.body.addView(attach); sheet.body.addView(ui.gap(12))
         }
