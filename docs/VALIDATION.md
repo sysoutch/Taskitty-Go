@@ -21,3 +21,19 @@ This result is deliberately narrower than release readiness. It does not prove:
 - release signing, Play bundle packaging, accessibility auditing, or battery/background behavior.
 
 The Taskitty Go board tracks the outstanding work. In particular, the desktop/device integration tests already in progress must not be inferred from the build result above.
+
+## 2026-10-04 source verification
+
+The following focused source check was run with Android Studio JBR after the
+queued desktop-delete and bounded clipboard-file attachment changes:
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+.\gradlew.bat :app:compileDebugKotlin
+```
+
+Result: **passed**. This verifies Kotlin compilation for the current source,
+including the paired-desktop delete outbox flow and clipboard-file UI. It does
+not prove a physical phone can read a clipboard URI, complete a pinned TLS
+pairing, upload to a running paired desktop, or render the refreshed attachment
+on that desktop. Those require an explicit device-and-companion exercise.

@@ -36,7 +36,7 @@ The task editor supports title, description, due date, completion, and an explic
 
 ## Desktop connection
 
-The desktop API inspected for this client binds to `127.0.0.1:38473`. A normal phone cannot access that through the PC's Wi-Fi address. The desktop extension is tracked in **Taskitty-Rust → General**, card **194**, “Enable secure Android companion pairing and offline sync”.
+The desktop's loopback API binds to `127.0.0.1:38473`; a normal phone cannot access it through the PC's Wi-Fi address. For a phone, use Taskitty Rust's separate opt-in paired-device companion listener on port `38474`, with its own device token and (for TLS) the fingerprint shown in desktop settings. Never expose the loopback API by changing its bind address.
 
 For USB development:
 
@@ -62,7 +62,7 @@ Pins are captured explicitly during pairing because every desktop mints its own 
 
 Task/cache changes and the outbox are committed as one local document. Sync is explicitly triggered and runs outside the UI thread; overlapping syncs and edits during replay are prevented. Each successful operation is acknowledged locally before the next is sent. A process interrupted during a send recovers that operation into **Needs review**.
 
-A lost response does not trigger automatic mutation retries. A creation might already exist on the desktop: the Sync screen asks the user to check before retrying. Editing an existing desktop task checks its cached editable fields against the current server version and stops on detected conflicting changes. This is a best-effort conflict check, not an atomic server revision check; the desktop can still change between read and write. Reliable deduplication and atomic conflict resolution require the server changes tracked in card 194.
+A lost response does not trigger automatic mutation retries. A creation might already exist on the desktop: the Sync screen asks the user to check before retrying. Editing an existing desktop task checks its cached editable fields against the current server version and stops on detected conflicting changes. This is a best-effort conflict check, not an atomic server revision check; the desktop can still change between read and write. Reliable deduplication and atomic conflict resolution require future desktop API idempotency and revision-fencing support.
 
 Desktop task creation currently sends the title only, matching the existing API. Add description, completion, and due date after that creation is synced. Existing desktop tasks can be deleted through the ordered outbox after an explicit confirmation. A failed or interrupted delete is retained in **Needs review** rather than retried automatically, since the desktop may already have applied it. Desktop list moves, comment editing, full tag/checklist administration, automatic background sync, wireless pairing discovery, and full desktop feature parity are not implemented.
 
