@@ -112,6 +112,10 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(root)
     }
     private fun header() = ui.row().apply {
+        // Keep the header visually distinct from the themed shell. It is
+        // recreated on theme selection, so this uses the selected palette's
+        // panel token rather than retaining the previous colour.
+        background = ui.shape(p.panel, 0)
         setPadding(dp(18), dp(8), dp(18), dp(10))
         addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.taskitty_cat); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, lp(dp(42), dp(42)))
         addView(ui.column().apply {
