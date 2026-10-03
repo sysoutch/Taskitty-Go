@@ -85,6 +85,8 @@ class IconView(context: Context, private val kind: String, private val color: In
             "desktop" -> { box(2f,3f,22f,17f); line(12f,17f,12f,21f); line(7f,21f,17f,21f) }
             "folder" -> { box(3f,6f,21f,19f); line(3f,6f,3f,4.5f); line(3f,4.5f,8f,4.5f); line(8f,4.5f,10f,6f) }
             "inbox" -> { box(3f,4f,21f,20f); line(3f,14f,8f,14f); line(8f,14f,10f,17f); line(10f,17f,14f,17f); line(14f,17f,16f,14f); line(16f,14f,21f,14f) }
+            "image" -> { box(3f,4f,21f,20f); canvas.drawCircle(8f,9f,1.7f,pen); line(5f,18f,10f,13f); line(10f,13f,13f,16f); line(13f,16f,16f,12f); line(16f,12f,20f,17f) }
+            "trash" -> { box(6f,7f,18f,21f); line(4f,7f,20f,7f); line(9f,4f,15f,4f); line(10f,10f,10f,18f); line(14f,10f,14f,18f) }
             else -> { canvas.drawCircle(12f,12f,9f,pen); line(12f,7f,12f,12f); line(12f,12f,16f,14f) }
         }
         canvas.restore()

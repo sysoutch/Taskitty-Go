@@ -1,11 +1,13 @@
 package net.urage.taskitty.android
 
 import android.app.DatePickerDialog
+import android.content.ClipboardManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -35,6 +37,7 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -81,6 +84,39 @@ class MainActivity : AppCompatActivity() {
     private fun navigate(page: String) { model.page = page; render() }
     private fun message(text: String) = Snackbar.make(root, text, Snackbar.LENGTH_LONG).show()
     private fun action(block: () -> Unit) { try { block() } catch (e: Exception) { message(e.message ?: "Something went wrong. Please try again.") } }
+    /** Reads only an image URI held by the foreground clipboard. Bytes are not
+     * persisted or added to the offline queue: an attachment needs a live,
+     * paired desktop confirmation. */
+    private fun clipboardImage(): Pair<String, ByteArray> {
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        require(clipboard.hasPrimaryClip()) { "Copy an image first." }
+        val uri: Uri = clipboard.primaryClip?.getItemAt(0)?.uri
+            ?: throw IllegalArgumentException("The clipboard item is not an image file.")
+        val mime = contentResolver.getType(uri).orEmpty().lowercase(Locale.ROOT)
+        val extension = when (mime) {
+            "image/png" -> "png"
+            "image/jpeg", "image/jpg" -> "jpg"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            else -> throw IllegalArgumentException("Only PNG, JPEG, WebP, or GIF clipboard images are supported.")
+        }
+        val limit = 20 * 1024 * 1024
+        val bytes = contentResolver.openInputStream(uri)?.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(32 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                require(total <= limit) { "Clipboard images must be 20 MiB or smaller." }
+                output.write(buffer, 0, read)
+            }
+            output.toByteArray()
+        } ?: throw IllegalArgumentException("Android could not read that clipboard image.")
+        require(bytes.isNotEmpty()) { "The clipboard image is empty." }
+        return "clipboard-image-${System.currentTimeMillis()}.$extension" to bytes
+    }
 
     private fun render() {
         ui = Design(this, Palette.get(model.store.theme()))
@@ -936,6 +972,31 @@ class MainActivity : AppCompatActivity() {
             sheet.body.addView(ui.gap(12))
         }
         val error = ui.text("", 13, color = 0xff9b243b.toInt()); sheet.body.addView(error)
+        if (task != null && task.id > 0 && task.listId > 0 && !model.onlineMode) {
+            val attach = ui.button("Attach clipboard image", false, "image") {}
+            attach.setOnClickListener {
+                runCatching { clipboardImage() }.onSuccess { (name, bytes) ->
+                    attach.isEnabled = false
+                    error.setTextColor(p.soft); error.text = "Uploading clipboard image to your paired desktop…"
+                    lifecycleScope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                TaskittyApi(model.store.endpoint(), model.store.token(), model.store.workspace(), model.store.tlsFingerprint())
+                                    .attachTaskFile(task.id, name, bytes)
+                            }
+                        }.onSuccess {
+                            error.setTextColor(p.soft); error.text = "Image attached. Refreshing the desktop board…"
+                            attach.isEnabled = true
+                            model.sync()
+                        }.onFailure { e ->
+                            attach.isEnabled = true
+                            error.setTextColor(0xff9b243b.toInt()); error.text = e.message ?: "Could not upload the clipboard image."
+                        }
+                    }
+                }.onFailure { e -> error.text = e.message ?: "Could not read the clipboard image." }
+            }
+            sheet.body.addView(attach); sheet.body.addView(ui.gap(12))
+        }
         if (!readOnly) sheet.body.addView(ui.button(if(task == null) "Create task" else "Save changes", true, "check") {
             try {
                 model.saveTask(task, name.text.toString(), description.text.toString(), lists[list.selectedItemPosition].id, done.isChecked, due)
