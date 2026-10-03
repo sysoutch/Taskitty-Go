@@ -80,6 +80,7 @@ class IconView(context: Context, private val kind: String, private val color: In
             "today" -> { box(3f,5f,21f,21f); line(3f,10f,21f,10f); line(8f,2f,8f,7f); line(16f,2f,16f,7f) }
             "down" -> { line(6f,9f,12f,15f); line(12f,15f,18f,9f) }
             "arrow" -> { line(4f,12f,20f,12f); line(14f,6f,20f,12f); line(14f,18f,20f,12f) }
+            "sparkles" -> { line(12f,3f,12f,8f); line(12f,16f,12f,21f); line(3f,12f,8f,12f); line(16f,12f,21f,12f); line(7f,7f,9f,9f); line(15f,15f,17f,17f); line(17f,7f,15f,9f); line(9f,15f,7f,17f) }
             "close" -> { line(6f,6f,18f,18f); line(18f,6f,6f,18f) }
             "desktop" -> { box(2f,3f,22f,17f); line(12f,17f,12f,21f); line(7f,21f,17f,21f) }
             "folder" -> { box(3f,6f,21f,19f); line(3f,6f,3f,4.5f); line(3f,4.5f,8f,4.5f); line(8f,4.5f,10f,6f) }

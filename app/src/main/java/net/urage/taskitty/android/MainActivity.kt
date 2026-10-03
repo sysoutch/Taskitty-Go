@@ -264,6 +264,7 @@ class MainActivity : AppCompatActivity() {
         val main = ui.row()
         val title = ui.text(task.name, 17, true).apply { if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG }
         main.addView(title, lp(0).apply { weight = 1f })
+        main.addView(ui.iconButton("sparkles", "Tell the LLM to work on ${task.name}") { clineTaskDialog(task) }, lp(dp(48), dp(48)).apply { marginStart = dp(8) })
         main.addView(ui.iconButton(if (task.done) "check" else "arrow", "Open ${task.name}") { openEditor(task) }, lp(dp(48), dp(48)).apply { marginStart = dp(8) })
         addView(main)
         if (task.description.isNotBlank()) addView(ui.text(task.description, 13, color = p.soft).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
@@ -279,6 +280,58 @@ class MainActivity : AppCompatActivity() {
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         ImageView(this).apply { setImageBitmap(bitmap); scaleType = ImageView.ScaleType.CENTER_CROP; contentDescription = image.name; background = ui.shape(p.white, 12, p.line) }
     }.getOrNull()?.also { it.layoutParams = lp(-1, height) }
+
+    private fun defaultClinePrompt(task: TaskCard) =
+        "Work only on Taskitty task #${task.id}: ${task.name}\n\n${task.description}\n\n" +
+            "Use the Taskitty skill and the explicit project workspace from taskitty.json. Inspect this task, implement it, leave factual progress comments, and commit changes without pushing. " +
+            "If a human decision is required, move the task to Under Review with a comment and tag. Do not pick another task in this run."
+
+    private fun clineTaskDialog(task: TaskCard) {
+        val sheet = sheet("Tell the LLM to work on this", "Task #${task.id} · ${task.name}")
+        val endpoint = model.store.endpoint()
+        val token = model.store.token()
+        val workspace = model.store.workspace()
+        if (task.id <= 0 || model.onlineMode) {
+            sheet.body.addView(ui.text("Cline can run tasks from a paired desktop workspace. This task is not a desktop-workspace task.", 14, color = p.soft))
+            sheet.dialog.show()
+            return
+        }
+        if (endpoint.isBlank() || token.isBlank() || workspace.isBlank()) {
+            sheet.body.addView(ui.text("Connect and pair this phone with the desktop workspace first.", 14, color = p.soft))
+            sheet.body.addView(ui.gap(16))
+            sheet.body.addView(ui.button("Connection settings", false, "desktop") { sheet.dialog.dismiss(); connectionDialog() })
+            sheet.dialog.show()
+            return
+        }
+        sheet.body.addView(ui.text("PROMPT", 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+        val prompt = ui.input("Instructions for Cline", defaultClinePrompt(task), true).apply {
+            minLines = 10
+            maxLines = 18
+            gravity = Gravity.TOP or Gravity.START
+        }
+        sheet.body.addView(prompt)
+        sheet.body.addView(ui.gap(10))
+        val feedback = ui.text("The selected task and workspace stay fixed for this run.", 12, color = p.soft)
+        sheet.body.addView(feedback)
+        sheet.body.addView(ui.gap(14))
+        sheet.body.addView(ui.button("Reset prompt", false, "sync") {
+            prompt.setText(defaultClinePrompt(task)); feedback.text = "Default prompt restored."
+        })
+        sheet.body.addView(ui.gap(8))
+        val send = ui.button("Send to Cline", true, "sparkles") {
+            val instructions = prompt.text.toString().trim()
+            if (instructions.isBlank()) { feedback.text = "Enter instructions for Cline."; return@button }
+            if (instructions.length > 20_000) { feedback.text = "Keep the prompt below 20,000 characters."; return@button }
+            feedback.text = "Starting Cline…"
+            lifecycleScope.launch {
+                runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, token, workspace).runAutomationWorker(task.id, instructions) } }
+                    .onSuccess { sheet.dialog.dismiss(); message("Cline started for task #${task.id}") }
+                    .onFailure { feedback.text = it.message ?: "Could not start Cline." }
+            }
+        }
+        sheet.body.addView(send)
+        sheet.dialog.show()
+    }
     private fun boardPicker() {
         val sheet = sheet("Your boards", "Choose where you want to focus.")
         model.boards.forEach { b ->
@@ -411,7 +464,7 @@ class MainActivity : AppCompatActivity() {
         val project = field("PROJECT DIRECTORY", "C:\\Files\\github\\my-project")
         val workspace = field("TASKITTY WORKSPACE", model.store.workspace()).apply { setText(model.store.workspace()); isEnabled = false }
         val provider = field("CLINE PROVIDER", "lmstudio")
-        val modelField = field("MODEL", "unsloth/qwen3.8-27b")
+        val modelField = field("MODEL", "ngquocvinh/Qwen3.8-35B-A3B-Distill-GGUF")
         val interval = field("RUN EVERY", "60").apply { inputType = InputType.TYPE_CLASS_NUMBER }
         val intervalUnit = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Minutes", "Hours", "Days"))
@@ -864,6 +917,12 @@ class MainActivity : AppCompatActivity() {
         if(!remoteNew && !readOnly) sheet.body.addView(ui.button("Clear due date") { due = ""; dateText.text = "Add due date"; remember() })
         val done = CheckBox(this).apply { text = "Mark as completed"; isChecked = restored?.getBoolean("done") ?: task?.done ?: false; minHeight = dp(48); setTextColor(p.text); buttonTintList = ColorStateList.valueOf(p.strong); isEnabled = !remoteNew && !readOnly }
         sheet.body.addView(done); sheet.body.addView(ui.gap(12))
+        if (task != null) {
+            sheet.body.addView(ui.button("Tell the LLM to work on this", false, "sparkles") {
+                clineTaskDialog(task.copy(name = name.text.toString(), description = description.text.toString()))
+            })
+            sheet.body.addView(ui.gap(12))
+        }
         val error = ui.text("", 13, color = 0xff9b243b.toInt()); sheet.body.addView(error)
         if (!readOnly) sheet.body.addView(ui.button(if(task == null) "Create task" else "Save changes", true, "check") {
             try {
