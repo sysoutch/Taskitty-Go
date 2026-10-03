@@ -36,15 +36,15 @@ data class Board(val id: Long, val name: String, val lists: List<TaskList> = emp
 data class QueueItem(
     val id: String = UUID.randomUUID().toString(), val method: String, val path: String,
     val body: String, val createdAt: Long = System.currentTimeMillis(), val attempts: Int = 0,
-    val lastError: String? = null, val state: String = "pending", val title: String = "Task change", val base: String = ""
+    val lastError: String? = null, val state: String = "pending", val title: String = "Task change", val base: String = "", val conflict: String = ""
 ) {
     fun json() = JSONObject().put("id", id).put("method", method).put("path", path).put("body", body)
         .put("createdAt", createdAt).put("attempts", attempts).put("lastError", lastError)
-        .put("state", state).put("title", title).put("base", base)
+        .put("state", state).put("title", title).put("base", base).put("conflict", conflict)
     companion object {
         fun from(o: JSONObject) = QueueItem(o.getString("id"), o.getString("method"), o.getString("path"),
             o.getString("body"), o.getLong("createdAt"), o.optInt("attempts"), o.string("lastError").ifBlank { null },
-            o.optString("state", "pending"), o.optString("title", "Task change"), o.string("base"))
+            o.optString("state", "pending"), o.optString("title", "Task change"), o.string("base"), o.string("conflict"))
     }
 }
 fun JSONObject.string(key: String) = if (isNull(key)) "" else optString(key)

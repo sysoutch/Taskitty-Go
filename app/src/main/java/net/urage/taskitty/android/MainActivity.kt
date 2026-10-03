@@ -430,8 +430,28 @@ class MainActivity : AppCompatActivity() {
                 addView(ui.gap(10)); addView(ui.text(item.title, 17, true))
                 addView(ui.gap(6)); addView(ui.text(if(item.method == "POST") "Create task" else "Update task", 12, color = p.soft))
                 item.lastError?.let { addView(ui.gap(10)); addView(ui.text(it, 13, color = p.soft)) }
+                val conflict = item.conflict.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
+                val fields = conflict?.optJSONArray("fields")?.objects().orEmpty()
+                if (fields.isNotEmpty()) {
+                    addView(ui.gap(12)); addView(ui.text("FIELD-BY-FIELD COMPARISON", 11, true, p.soft))
+                    fields.forEach { field ->
+                        val key = field.optString("key").replace('_', ' ').replaceFirstChar { it.uppercase() }
+                        addView(ui.gap(8)); addView(ui.text(key, 14, true))
+                        addView(ui.text("Original: ${field.optString("base")}\nYours: ${field.optString("local")}\nShared: ${field.optString("remote")}", 12, color = p.soft))
+                    }
+                }
                 addView(ui.gap(12))
-                if (item.state == "review") addView(ui.button("I checked the desktop · retry") {
+                if (item.state == "review" && fields.isNotEmpty()) addView(ui.button("Choose values and retry", true, "check") {
+                    val labels = fields.map { it.optString("key").replace('_', ' ').replaceFirstChar { c -> c.uppercase() } }.toTypedArray()
+                    val choices = BooleanArray(labels.size) { true }
+                    MaterialAlertDialogBuilder(this@MainActivity).setTitle("Choose values to keep")
+                        .setMessage("Checked keeps your local value; unchecked uses the shared value. The update will retry against the latest shared revision.")
+                        .setMultiChoiceItems(labels, choices) { _, which, checked -> choices[which] = checked }
+                        .setNegativeButton("Cancel", null).setPositiveButton("Apply choices") { _, _ ->
+                            action { model.resolveSharedConflict(item, labels.indices.filter { choices[it] }.map { fields[it].optString("key") }.toSet()); model.sync() }
+                        }.show()
+                }.apply { isEnabled = !model.busy })
+                else if (item.state == "review") addView(ui.button("I checked the desktop · retry") {
                     MaterialAlertDialogBuilder(this@MainActivity).setTitle("Retry this change?")
                         .setMessage("Check that the desktop has not already applied this change. Retrying a creation can add a duplicate.")
                         .setNegativeButton("Cancel", null).setPositiveButton("Retry") { _, _ -> action { model.resolve(item, true); model.sync() } }.show()

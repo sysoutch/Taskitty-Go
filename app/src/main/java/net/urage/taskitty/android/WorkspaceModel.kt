@@ -166,6 +166,18 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
         }
         persist(); notifyChange()
     }
+    /** Applies explicit per-field choices for an overlapping shared edit. */
+    fun resolveSharedConflict(item: QueueItem, keepLocal: Set<String>) {
+        require(onlineMode && item.state == "review" && item.conflict.isNotBlank()) { "This is not a shared field conflict." }
+        val conflict = JSONObject(item.conflict)
+        val remote = conflict.getJSONObject("remote")
+        val body = JSONObject(item.body).put("expected_revision", conflict.getLong("revision"))
+        conflict.getJSONArray("fields").objects().map { it.getString("key") }.forEach { key ->
+            if (key !in keepLocal) body.put(key, remote.get(key))
+        }
+        queue = queue.map { if (it.id == item.id) it.copy(body = body.toString(), state = "pending", lastError = null, conflict = "") else it }
+        persist(); notifyChange()
+    }
     fun configure(endpoint: String, token: String, workspace: String, certificateFingerprint: String = "") {
         require(!busy) { "Wait for sync to finish." }
         require(queue.isEmpty() || (endpoint == store.endpoint() && workspace == store.workspace())) { "Resolve queued changes before switching desktops or workspaces." }
@@ -318,7 +330,10 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
                         fun jsonValue(value: JSONObject, key: String) = value.opt(key)?.toString() ?: "null"
                         val conflict = changedKeys.any { key -> jsonValue(remote, key) != jsonValue(base, key) && jsonValue(remote, key) != jsonValue(desired, key) }
                         if (conflict) {
-                            queue = queue.map { if (it.id == sending.id) it.copy(state = "review", lastError = "This task changed in the same field on another device. Choose Keep to retry your version, or Discard to pull the shared version.") else it }; persist(); break
+                            val fields = changedKeys.filter { key -> jsonValue(remote, key) != jsonValue(base, key) && jsonValue(remote, key) != jsonValue(desired, key) }
+                            val snapshot = JSONObject().put("revision", latest.getLong("revision")).put("remote", remote)
+                                .put("fields", JSONArray(fields.map { key -> JSONObject().put("key", key).put("base", jsonValue(base, key)).put("local", jsonValue(desired, key)).put("remote", jsonValue(remote, key)) }))
+                            queue = queue.map { if (it.id == sending.id) it.copy(state = "review", lastError = "This task changed in the same field on another device. Choose a value for each field before retrying.", conflict = snapshot.toString()) else it }; persist(); break
                         }
                         val retry = JSONObject(sending.body).put("expected_revision", latest.getLong("revision"))
                         sending = sending.copy(body = retry.toString())
