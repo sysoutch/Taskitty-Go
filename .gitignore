@@ -1,4 +1,5 @@
 .gradle/
+taskitty.json
 build/
 app/build/
 .idea/
