@@ -1,5 +1,6 @@
 package net.urage.taskitty.android
 
+import android.util.Base64
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -114,6 +115,13 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
         JSONObject(execute("PATCH", "/v1/shared-workspaces/$sharedWorkspace/tasks/$taskId", body.toString()))
     fun deleteSharedWorkspace(sharedWorkspace: String) {
         execute("DELETE", "/v1/workspaces/$sharedWorkspace")
+    }
+    /** Sends at most the desktop API's 20 MiB decoded-byte attachment limit. */
+    fun attachTaskFile(taskId: Long, name: String, bytes: ByteArray): JSONObject {
+        require(taskId > 0 && name.isNotBlank()) { "Choose an existing task and a file name." }
+        require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "Attachments must be between 1 byte and 20 MiB." }
+        val body = JSONObject().put("name", name.trim()).put("data_base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+        return JSONObject(execute("POST", "/v1/tasks/$taskId/attachments", body.toString()))
     }
     fun pair(code: String, deviceName: String): String = JSONObject(execute("POST", "/v1/pair", JSONObject().put("code", code.replace("-", "")).put("deviceName", deviceName).toString(), false)).getString("token")
     fun boards() = JSONArray(execute("POST", "/v1/boards")).toBoards()
