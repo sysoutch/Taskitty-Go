@@ -54,9 +54,9 @@ Tokens are encrypted using Android Keystore and excluded from backup/device tran
 The desktop companion endpoint offers two transports, both usable from this stock build:
 
 - **Plain LAN** (`http://<desktop>:38474`): cleartext HTTP for a trusted network. The manifest permits it because LAN addresses are dynamic and cannot be enumerated in a domain config, but the connection core independently accepts plaintext only for literal RFC1918 IPv4 addresses on port `38474`; arbitrary hosts, paths, and ports require HTTPS.
-- **Encrypted TLS** (`https://<desktop>:38474`): the desktop serves a per-machine self-signed certificate (or your own via `tls_cert_path`). Android 7+ apps ignore user-installed CAs by default, so this app ships a network security config that also trusts **user** CAs: copy `api-companion-cert.pem` to the phone and add it once under *Settings → Security → Install certificates → CA*.
+- **Encrypted TLS** (`https://<desktop>:38474`): the desktop displays a per-machine SHA-256 certificate fingerprint (including for a user-supplied certificate). Copy that value into the Android connection sheet before pairing. The app pins only that companion certificate and continues to use system trust roots for shared services; it never requires installing a desktop certificate as a device-wide CA.
 
-Certificate pinning was rejected for the stock app: every desktop mints its own unique certificate on first TLS enable (and users may swap in their own), so no static pin can ship in an APK; dynamic pinning would need protocol changes on both sides, while pairing already authenticates with a one-time code plus per-device bearer tokens.
+Pins are captured explicitly during pairing because every desktop mints its own certificate and users may rotate it. If the desktop certificate changes, re-enter the new fingerprint and pair again; a mismatch fails closed.
 
 ## Offline and sync behavior
 

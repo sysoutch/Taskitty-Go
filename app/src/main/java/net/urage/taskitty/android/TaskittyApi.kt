@@ -7,21 +7,29 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 
 class ApiFailure(val status: Int, message: String) : IOException(message)
 data class DesktopWorkspace(val name: String, val path: String, val groupId: Long? = null, val favorite: Boolean = false)
 data class DesktopWorkspaceGroup(val id: Long, val name: String, val icon: String?, val color: String?, val parentId: Long?)
 data class SharedWorkspace(val id: String, val name: String, val role: String, val revision: Long)
-class TaskittyApi(private val endpoint: String, private val token: String, private val workspace: String) {
+class TaskittyApi(private val endpoint: String, private val token: String, private val workspace: String, private val certificateFingerprint: String = "") {
     init {
         // Pairing and workspace discovery intentionally have no selected
         // workspace yet, so the transport policy cannot infer its mode here.
         // The online-connection store separately enforces HTTPS.
         EndpointPolicy.desktop(endpoint)
     }
-    private val client = OkHttpClient.Builder().retryOnConnectionFailure(false).followRedirects(false)
+    private val client = OkHttpClient.Builder().retryOnConnectionFailure(false).followRedirects(false).apply {
+        if (endpoint.startsWith("https://") && certificateFingerprint.isNotBlank()) {
+            val trust = PinnedCompanionTls(certificateFingerprint)
+            val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), SecureRandom()) }
+            sslSocketFactory(context.socketFactory, trust)
+        }
+    }
         .connectTimeout(8, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
     private fun execute(method: String, path: String, raw: String = "{}", authenticated: Boolean = true): String {
         val body = JSONObject(raw).apply { if (workspace.isNotBlank()) put("workspace", workspace) }
@@ -47,7 +55,7 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
                 text
             }
         } catch (e: SSLException) {
-            throw IOException("The desktop's TLS certificate was rejected by this phone. For Encrypted TLS pairing, install the desktop's self-signed certificate once under Settings → Security → Install certificates → CA, and make sure the server address matches one of its names or IPs.", e)
+            throw IOException("The desktop's TLS certificate was rejected. For a self-signed companion, enter the SHA-256 fingerprint displayed in Taskitty Rust while pairing; do not install it as a device-wide CA.", e)
         }
     }
     fun health() { check(JSONObject(execute("GET", "/v1/health")).optString("service") == "taskitty-api") { "This address is not a Taskitty server." } }

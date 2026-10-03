@@ -770,6 +770,10 @@ class MainActivity : AppCompatActivity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; isSaveEnabled = false
         }
+        val fingerprint = field("TLS FINGERPRINT (HTTPS COMPANION ONLY)", model.store.tlsFingerprint(), "SHA-256 fingerprint shown in Taskitty Rust").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; isSaveEnabled = false
+        }
         var selectedWorkspacePath = model.store.workspace().takeIf { it.isNotBlank() }
         sheet.body.addView(ui.text("WORKSPACE", 12, true, p.soft)); sheet.body.addView(ui.gap(6))
         val workspaceTree = ui.column().apply { background = ui.shape(p.white, 14, p.line); setPadding(dp(8), dp(8), dp(8), dp(8)) }
@@ -839,7 +843,8 @@ class MainActivity : AppCompatActivity() {
             if (endpoint.isBlank() || code.isBlank()) { feedback.text = "Choose a desktop and enter the one-time pairing code shown in Taskitty Rust."; return@button }
             feedback.setTextColor(p.soft); feedback.text = "Pairing this phone…"
             lifecycleScope.launch {
-                runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, "", "").pair(code, "Android companion") } }.onSuccess { deviceToken ->
+                val pin = fingerprint.text.toString().trim()
+                runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, "", "", pin).pair(code, "Android companion") } }.onSuccess { deviceToken ->
                     token.setText(deviceToken); feedback.text = "Paired. Your device token is ready; now load workspaces."
                 }.onFailure { e -> feedback.setTextColor(0xff9b243b.toInt()); feedback.text = e.message ?: "Could not pair this phone." }
             }
@@ -850,7 +855,8 @@ class MainActivity : AppCompatActivity() {
             if (endpoint.isBlank() || secret.isBlank()) { feedback.text = "Choose a desktop and enter its pairing token first."; return@button }
             feedback.setTextColor(p.soft); feedback.text = "Loading registered workspaces…"
             lifecycleScope.launch {
-                runCatching { withContext(Dispatchers.IO) { val api = TaskittyApi(endpoint, secret, ""); api.workspaces() to api.workspaceGroups() } }.onSuccess { (choices, folders) ->
+                val pin = fingerprint.text.toString().trim()
+                runCatching { withContext(Dispatchers.IO) { val api = TaskittyApi(endpoint, secret, "", pin); api.workspaces() to api.workspaceGroups() } }.onSuccess { (choices, folders) ->
                     renderWorkspaceTree(folders, choices); feedback.text = "Choose the workspace you want to sync."
                 }.onFailure { e -> feedback.setTextColor(0xff9b243b.toInt()); feedback.text = e.message ?: "Could not load desktop workspaces." }
             }
@@ -860,6 +866,8 @@ class MainActivity : AppCompatActivity() {
                 val parsed = url.text.toString().trim().trimEnd('/').toHttpUrlOrNull()
                 require(parsed != null && parsed.username.isBlank() && parsed.password.isBlank() && parsed.query == null && parsed.fragment == null) { "Enter a valid server address without credentials or a query." }
                 require(parsed.encodedPath == "/") { "Use the server address without /v1 or another path." }
+                val pin = fingerprint.text.toString().trim()
+                if (parsed.isHttps && pin.isNotBlank()) PinnedCompanionTls(pin)
                 val local = parsed.host in listOf("127.0.0.1", "localhost", "10.0.2.2")
                 val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
                 require(parsed.isHttps || parsed.port == DesktopDiscovery.COMPANION_PORT || (local && debuggable)) { "Use HTTPS, or the explicit Taskitty companion port discovered on this Wi-Fi." }
@@ -867,11 +875,11 @@ class MainActivity : AppCompatActivity() {
                 require(selectedWorkspace.isNotBlank()) { "Load and choose an explicit desktop workspace so changes reach the correct board." }
                 val secret = token.text.toString().trim().ifBlank { model.store.token() }
                 require(secret.isNotBlank()) { "Paste the API token from desktop settings." }
-                model.configure(parsed.toString().trimEnd('/'), secret, selectedWorkspace)
+                model.configure(parsed.toString().trimEnd('/'), secret, selectedWorkspace, pin)
                 sheet.dialog.dismiss(); model.sync()
             } catch(e: Exception) { feedback.text = e.message }
         }); sheet.body.addView(ui.gap(18))
-        sheet.body.addView(ui.text("On the desktop, enable Companion and start a one-time pairing code. Scan finds only this Wi-Fi's local /24 on port 38474; it never scans the internet. Pair before loading workspace names.", 12, color = p.soft))
+        sheet.body.addView(ui.text("For an encrypted self-signed desktop, copy its TLS fingerprint from Taskitty Rust before pairing. It is pinned only for this connection; do not install a desktop certificate as a device-wide CA. Scan finds only this Wi-Fi's local /24 on port 38474; it never scans the internet.", 12, color = p.soft))
         sheet.dialog.show()
     }
     private fun openEditor(task: TaskCard? = null, restored: Bundle? = null) {

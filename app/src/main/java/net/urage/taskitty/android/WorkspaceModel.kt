@@ -141,11 +141,11 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
         }
         persist(); notifyChange()
     }
-    fun configure(endpoint: String, token: String, workspace: String) {
+    fun configure(endpoint: String, token: String, workspace: String, certificateFingerprint: String = "") {
         require(!busy) { "Wait for sync to finish." }
         require(queue.isEmpty() || (endpoint == store.endpoint() && workspace == store.workspace())) { "Resolve queued changes before switching desktops or workspaces." }
         if (onlineMode || endpoint != store.endpoint() || workspace != store.workspace()) { boards = boards.filter { it.id < 0 }; selectedBoard = -1; lastSync = 0 }
-        store.setConnection(endpoint, token, workspace); onlineMode = false; boardSource = "desktop:$workspace"; persist(); status = "Connection saved. Tap Sync to connect."; notifyChange()
+        store.setConnection(endpoint, token, workspace, certificateFingerprint); onlineMode = false; boardSource = "desktop:$workspace"; persist(); status = "Connection saved. Tap Sync to connect."; notifyChange()
     }
     fun configureOnline(endpoint: String, token: String, workspace: String, workspaceName: String) {
         require(!busy) { "Wait for the current sync to finish." }
@@ -191,7 +191,7 @@ class WorkspaceModel(app: Application) : AndroidViewModel(app) {
         busy = true; error = null; status = "Connecting to your desktop…"; notifyChange()
         viewModelScope.launch {
             try {
-                val api = TaskittyApi(store.endpoint(), store.token(), store.workspace())
+                val api = TaskittyApi(store.endpoint(), store.token(), store.workspace(), store.tlsFingerprint())
                 withContext(Dispatchers.IO) { api.health() }
                 for (initial in queue.toList()) {
                     if (initial.state != "pending") break

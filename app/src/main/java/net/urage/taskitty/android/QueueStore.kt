@@ -34,15 +34,18 @@ class QueueStore(context: Context) {
             String(doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
         }
     }
-    fun setConnection(endpoint: String, token: String, workspace: String) {
+    fun setConnection(endpoint: String, token: String, workspace: String, certificateFingerprint: String = "") {
         val safeEndpoint = EndpointPolicy.desktop(endpoint)
+        val safeFingerprint = certificateFingerprint.replace(Regex("[^0-9A-Fa-f]"), "").uppercase()
+        require(safeFingerprint.isBlank() || safeFingerprint.length == 64) { "Desktop TLS fingerprint must be a SHA-256 value." }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
         check(prefs.edit().putString("endpoint", safeEndpoint).putString("workspace", workspace).putString("connection_mode", "desktop")
-            .putString("secret", Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .putString("secret", Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP)).putString("tls_fingerprint", safeFingerprint)
             .remove("token").commit()) { "Could not save connection on this device" }
     }
     fun endpoint() = prefs.getString("endpoint", "").orEmpty()
+    fun tlsFingerprint() = prefs.getString("tls_fingerprint", "").orEmpty()
     fun workspace() = prefs.getString("workspace", "").orEmpty()
     fun onlineEndpoint() = prefs.getString("online_endpoint", "https://taskitty.urage.net").orEmpty()
     fun onlineWorkspace() = prefs.getString("online_workspace", "").orEmpty()
@@ -105,7 +108,7 @@ class QueueStore(context: Context) {
     }
     fun migrateLegacyToken() {
         val legacy = prefs.getString("token", null) ?: return
-        if (legacy.isNotBlank()) setConnection(endpoint(), legacy, workspace())
+        if (legacy.isNotBlank()) setConnection(endpoint(), legacy, workspace(), tlsFingerprint())
     }
     fun theme() = prefs.getString("theme", "yellow").orEmpty()
     fun theme(value: String) { prefs.edit().putString("theme", value).apply() }
