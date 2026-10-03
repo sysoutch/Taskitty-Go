@@ -41,8 +41,10 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
                 if (!r.isSuccessful) {
                     val serverError = runCatching { JSONObject(text).optString("error") }
                         .getOrDefault("").replace(Regex("\\s+"), " ").trim().take(180)
+                    val retryAfter = r.header("Retry-After")?.toLongOrNull()?.takeIf { it > 0 }
                     throw ApiFailure(r.code, when (r.code) {
                     401, 403 -> if (r.code == 403 && serverError.isNotBlank()) serverError else if (authenticated) "Connection not authorized. Pair this phone from the desktop, then use its device token." else "That pairing code is invalid, expired, or was already used."
+                    429 -> "The service is busy and rejected this request. Wait ${retryAfter ?: 60} seconds before retrying; queued changes remain on this phone."
                     404 -> if (path.startsWith("/v1/shared-workspaces/"))
                         "Shared service $endpoint returned 404 for $path" +
                             serverError.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty() +
