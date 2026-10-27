@@ -116,7 +116,7 @@ class CompanionTest {
         lateinit var model: WorkspaceModel
         main {
             model = WorkspaceModel(app)
-            model.configureOnline(server.url("/").toString().trimEnd('/'), "shared-token", "shared-id")
+            model.configureOnline(server.url("/").toString().trimEnd('/'), "shared-token", "shared-id", "Shared workspace")
         }
         val until = System.currentTimeMillis() + 15_000
         var busy = true

@@ -101,7 +101,8 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
                         id = task.getLong("id"), listId = list.getLong("id"), name = task.optString("name"),
                         description = task.optString("description"), done = task.optBoolean("done"), doing = task.optBoolean("doing"), onHold = task.optBoolean("on_hold"),
                         due = task.optString("due"), tags = task.optJSONArray("tags").objects().map { it.optString("name") },
-                        comments = task.optInt("comment_count"), images = task.optJSONArray("images").objects().map(TaskImage::from)
+                        comments = task.optInt("comment_count"), images = task.optJSONArray("images").objects().map(TaskImage::from),
+                        attachments = task.optJSONArray("attachments").objects().map(TaskAttachment::from)
                     )
                 })
             })
@@ -113,6 +114,39 @@ class TaskittyApi(private val endpoint: String, private val token: String, priva
         JSONObject(execute("POST", "/v1/shared-workspaces/$sharedWorkspace/tasks", body.toString()))
     fun updateSharedTask(sharedWorkspace: String, taskId: Long, body: JSONObject): JSONObject =
         JSONObject(execute("PATCH", "/v1/shared-workspaces/$sharedWorkspace/tasks/$taskId", body.toString()))
+    /** Downloads one task attachment the user confirmed, bounded to the
+     * service's 50 MiB object limit. Bytes stay in memory; callers decide
+     * whether to preview them or hand them to a user-chosen document. */
+    fun downloadSharedAttachment(sharedWorkspace: String, taskId: Long, attachmentId: Long): ByteArray {
+        require(taskId > 0 && attachmentId > 0) { "This attachment is not available on the shared service." }
+        val limit = 50L * 1024 * 1024
+        val request = Request.Builder().url("$endpoint/v1/shared-workspaces/$sharedWorkspace/tasks/$taskId/attachments/$attachmentId")
+            .header("Authorization", "Bearer $token").get().build()
+        return client.newBuilder().callTimeout(3, TimeUnit.MINUTES).readTimeout(60, TimeUnit.SECONDS).build()
+            .newCall(request).execute().use { r ->
+                if (!r.isSuccessful) throw ApiFailure(r.code, when (r.code) {
+                    401, 403 -> "Sign in to the shared service again to download attachments."
+                    404 -> "This attachment is no longer on the shared service. Sync and try again."
+                    413 -> "This attachment is too large to download on the phone."
+                    else -> "Service $endpoint returned ${r.code} while downloading the attachment."
+                })
+                val body = r.body ?: throw IOException("The shared service sent an empty attachment.")
+                require(body.contentLength() <= limit) { "This attachment is larger than 50 MiB." }
+                body.byteStream().use { input ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        require(total <= limit) { "This attachment is larger than 50 MiB." }
+                        output.write(buffer, 0, read)
+                    }
+                    output.toByteArray().also { require(it.isNotEmpty()) { "The shared service sent an empty attachment." } }
+                }
+            }
+    }
     fun deleteSharedWorkspace(sharedWorkspace: String) {
         execute("DELETE", "/v1/workspaces/$sharedWorkspace")
     }

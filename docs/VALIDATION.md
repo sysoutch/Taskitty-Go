@@ -37,3 +37,23 @@ including the paired-desktop delete outbox flow and clipboard-file UI. It does
 not prove a physical phone can read a clipboard URI, complete a pinned TLS
 pairing, upload to a running paired desktop, or render the refreshed attachment
 on that desktop. Those require an explicit device-and-companion exercise.
+
+## 2026-10-27 attachment placeholders (task 15)
+
+Shared board payloads now carry attachment metadata only; the phone downloads
+one attachment through the authenticated
+`GET /v1/shared-workspaces/{id}/tasks/{task}/attachments/{attachment}` after
+the user confirms, keeps image previews in memory, and saves files through the
+system document picker.
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+adb shell am instrument -w -e class net.urage.taskitty.android.AttachmentPlaceholderTest net.urage.taskitty.android.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Result: **passed** on the `Medium_Phone_API_36.1` emulator (cover placeholder,
+attachment count, sheet rows, and no download without a shared connection).
+Not yet verified: a confirmed download against the deployed shared service
+(requires the server change to be deployed), image preview after download, and
+saving through the document picker on a physical device.

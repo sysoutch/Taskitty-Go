@@ -9,22 +9,33 @@ data class TaskImage(val name: String, val mime: String, val dataBase64: String)
     companion object { fun from(o: JSONObject) = TaskImage(o.optString("name", "Image"), o.optString("mime"), o.optString("data_base64")) }
 }
 
+/** Attachment metadata only: bytes are fetched on explicit request and never cached on disk. */
+data class TaskAttachment(val id: Long, val name: String, val byteLen: Long?, val image: Boolean, val cover: Boolean) {
+    fun json() = JSONObject().put("id", id).put("name", name).put("byte_len", byteLen ?: JSONObject.NULL).put("image", image).put("cover", cover)
+    companion object {
+        fun from(o: JSONObject) = TaskAttachment(o.getLong("id"), o.optString("name", "Attachment"),
+            if (o.isNull("byte_len") || !o.has("byte_len")) null else o.optLong("byte_len"), o.optBoolean("image"), o.optBoolean("cover"))
+    }
+}
+
 data class TaskCard(
     val id: Long, val listId: Long, val name: String, val description: String = "",
     val done: Boolean = false, val doing: Boolean = false, val onHold: Boolean = false,
     val due: String = "", val tags: List<String> = emptyList(), val comments: Int = 0,
-    val pending: Boolean = false, val images: List<TaskImage> = emptyList()
+    val pending: Boolean = false, val images: List<TaskImage> = emptyList(),
+    val attachments: List<TaskAttachment> = emptyList()
 ) {
     fun json() = JSONObject().put("id", id).put("list_id", listId).put("name", name)
         .put("description", description).put("done", done).put("doing", doing).put("on_hold", onHold)
         .put("due_datetime", due).put("tags", JSONArray(tags.map { JSONObject().put("name", it) }))
         .put("comment_count", comments).put("pending", pending).put("images", JSONArray(images.map { it.json() }))
+        .put("attachments", JSONArray(attachments.map { it.json() }))
     companion object {
         fun from(o: JSONObject) = TaskCard(o.getLong("id"), o.getLong("list_id"), o.optString("name"),
             o.string("description"), o.optBoolean("done"), o.optBoolean("doing"), o.optBoolean("on_hold"),
             if (o.has("due")) o.string("due") else o.string("due_datetime"), o.optJSONArray("tags").objects().map { it.optString("name") },
             o.optJSONArray("comments")?.length() ?: o.optInt("comment_count"), o.optBoolean("pending"),
-            o.optJSONArray("images").objects().map(TaskImage::from))
+            o.optJSONArray("images").objects().map(TaskImage::from), o.optJSONArray("attachments").objects().map(TaskAttachment::from))
     }
 }
 data class TaskList(val id: Long, val name: String, val tasks: List<TaskCard> = emptyList()) {

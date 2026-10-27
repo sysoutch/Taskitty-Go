@@ -5,7 +5,9 @@ import android.content.ClipboardManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -19,6 +21,7 @@ import android.view.WindowManager
 import android.widget.*
 import android.util.Base64
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -54,6 +57,20 @@ class MainActivity : AppCompatActivity() {
     private val p get() = ui.p
     private fun dp(v: Int) = ui.dp(v)
     private fun lp(w: Int = -1, h: Int = -2) = LinearLayout.LayoutParams(w, h)
+    /** Downloaded attachment previews for this session only (never written to disk). */
+    private val attachmentPreviews = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    /** Bytes waiting for the user to pick a save location in the system picker. */
+    private var pendingSave: ByteArray? = null
+    private val saveDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val bytes = pendingSave; pendingSave = null
+        if (uri == null) return@registerForActivityResult
+        if (bytes == null) { message("The download expired. Download the attachment again to save it."); return@registerForActivityResult }
+        runCatching { contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("no stream") }
+            .onSuccess { message("Attachment saved.") }
+            .onFailure { message("Android could not save the attachment there.") }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         model = ViewModelProvider(this)[WorkspaceModel::class.java]
@@ -311,10 +328,14 @@ class MainActivity : AppCompatActivity() {
         main.addView(ui.iconButton(if (task.done) "check" else "arrow", "Open ${task.name}") { openEditor(task) }, lp(dp(48), dp(48)).apply { marginStart = dp(8) })
         addView(main)
         if (task.description.isNotBlank()) addView(ui.text(task.description, 13, color = p.soft).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
-        task.images.firstOrNull()?.let { image -> taskImageView(image, dp(144))?.let { addView(ui.gap(10)); addView(it) } }
-        if (task.due.isNotBlank() || task.tags.isNotEmpty() || task.comments > 0) {
+        val legacyImage = task.images.firstOrNull()?.let { image -> taskImageView(image, dp(144)) }
+        if (legacyImage != null) { addView(ui.gap(10)); addView(legacyImage) }
+        else task.attachments.firstOrNull { it.cover && it.image }?.let { cover -> addView(ui.gap(10)); addView(coverView(task, cover, dp(144))) }
+        val attachmentCount = task.attachments.size
+        if (task.due.isNotBlank() || task.tags.isNotEmpty() || task.comments > 0 || attachmentCount > 0) {
             addView(ui.gap(12)); addView(ui.text(listOfNotNull(task.due.takeIf { it.isNotBlank() }?.let { "Due ${it.take(10)}" },
-                task.tags.take(3).joinToString(" · ").ifBlank { null }, if (task.comments > 0) "${task.comments} comments" else null).joinToString("  ·  "), 12, color = p.soft))
+                task.tags.take(3).joinToString(" · ").ifBlank { null }, if (task.comments > 0) "${task.comments} comments" else null,
+                when (attachmentCount) { 0 -> null; 1 -> "1 attachment"; else -> "$attachmentCount attachments" }).joinToString("  ·  "), 12, color = p.soft))
         }
         isClickable = true; isFocusable = true; setOnClickListener { openEditor(task) }
     }
@@ -323,6 +344,120 @@ class MainActivity : AppCompatActivity() {
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         ImageView(this).apply { setImageBitmap(bitmap); scaleType = ImageView.ScaleType.CENTER_CROP; contentDescription = image.name; background = ui.shape(p.white, 12, p.line) }
     }.getOrNull()?.also { it.layoutParams = lp(-1, height) }
+
+    private fun attachmentKey(task: TaskCard, attachment: TaskAttachment) = "${model.store.onlineWorkspace()}:${task.id}:${attachment.id}"
+    private fun formatBytes(bytes: Long) = when {
+        bytes >= 1024 * 1024 -> String.format(Locale.getDefault(), "%.1f MB", bytes / 1048576.0)
+        bytes >= 1024 -> "${bytes / 1024} KB"
+        else -> "$bytes B"
+    }
+    /** Decodes a downloaded image scaled to at most ~2048 px so a large photo cannot exhaust memory. */
+    private fun decodePreview(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+    private fun previewImage(bitmap: Bitmap, name: String, height: Int) = ImageView(this).apply {
+        setImageBitmap(bitmap); scaleType = ImageView.ScaleType.CENTER_CROP; contentDescription = name
+        background = ui.shape(p.white, 12, p.line); clipToOutline = true; layoutParams = lp(-1, height)
+    }
+    /** Asks before transferring anything; board syncs only list attachment metadata. */
+    private fun confirmDownload(task: TaskCard, attachment: TaskAttachment, status: (String) -> Unit, onReady: (ByteArray) -> Unit) {
+        if (!model.onlineMode || task.id <= 0) { status("Attachments download from the shared service. Sync the shared workspace first."); return }
+        val size = attachment.byteLen?.let { " (${formatBytes(it)})" }.orEmpty()
+        MaterialAlertDialogBuilder(this).setTitle("Download attachment?")
+            .setMessage("Download “${attachment.name}”$size from ${model.onlineWorkspaceName.ifBlank { "the shared workspace" }}? " +
+                if (attachment.image) "The image is shown here and is not stored on this phone unless you save it." else "You can then choose where to save it.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Download") { _, _ ->
+                status("Downloading ${attachment.name}…")
+                lifecycleScope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            TaskittyApi(model.store.onlineEndpoint(), model.store.onlineToken(), "")
+                                .downloadSharedAttachment(model.store.onlineWorkspace(), task.id, attachment.id)
+                        }
+                    }.onSuccess(onReady).onFailure { e -> status(e.message ?: "Could not download the attachment.") }
+                }
+            }.show()
+    }
+    private fun saveAttachment(name: String, bytes: ByteArray) {
+        val safe = name.substringAfterLast('/').substringAfterLast('\\').filter { !it.isISOControl() }.take(120).ifBlank { "attachment" }
+        pendingSave = bytes; saveDocument.launch(safe)
+    }
+    /** Caches a downloaded image preview; undecodable images go straight to the save picker. */
+    private fun showDownloadedImage(task: TaskCard, attachment: TaskAttachment, bytes: ByteArray, status: (String) -> Unit): Bitmap? {
+        val bitmap = runCatching { decodePreview(bytes) }.getOrNull()
+        if (bitmap == null) { status("This image format cannot be previewed. Choose where to save it."); saveAttachment(attachment.name, bytes); return null }
+        attachmentPreviews.put(attachmentKey(task, attachment), bitmap)
+        return bitmap
+    }
+    /** Cover image placeholder on a task card; replaced in place after a confirmed download. */
+    private fun coverView(task: TaskCard, cover: TaskAttachment, height: Int): View {
+        attachmentPreviews.get(attachmentKey(task, cover))?.let { return previewImage(it, cover.name, height) }
+        val frame = FrameLayout(this).apply { layoutParams = lp(-1, height); background = ui.shape(p.rail, 12, p.line) }
+        val inner = ui.column().apply { gravity = Gravity.CENTER_HORIZONTAL }
+        inner.addView(IconView(this, "image", p.soft), lp(dp(30), dp(30)))
+        inner.addView(ui.gap(6))
+        inner.addView(ui.text("Cover image", 13, true, p.text).apply { gravity = Gravity.CENTER }, lp(-1))
+        val hint = ui.text("Tap to download" + (cover.byteLen?.let { " · ${formatBytes(it)}" }.orEmpty()), 12, color = p.soft).apply { gravity = Gravity.CENTER }
+        inner.addView(hint, lp(-1))
+        frame.addView(inner, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        frame.isClickable = true; frame.isFocusable = true; frame.contentDescription = "Cover image ${cover.name}. Tap to download."
+        frame.foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22000000), null, ui.shape(p.white, 12))
+        frame.setOnClickListener {
+            confirmDownload(task, cover, { hint.text = it }) { bytes ->
+                showDownloadedImage(task, cover, bytes) { hint.text = it }?.let { bitmap ->
+                    frame.removeAllViews(); frame.background = null; frame.isClickable = false
+                    frame.addView(previewImage(bitmap, cover.name, height), FrameLayout.LayoutParams(-1, -1))
+                }
+            }
+        }
+        return frame
+    }
+    /** One attachment placeholder row in the task sheet. */
+    private fun attachmentRow(task: TaskCard, attachment: TaskAttachment): View {
+        val box = ui.column()
+        val row = ui.row().apply {
+            minimumHeight = dp(56); setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22000000), ui.shape(p.white, 14, p.line), null)
+            isClickable = true; isFocusable = true
+        }
+        row.addView(IconView(this, if (attachment.image) "image" else "file", p.strong), lp(dp(22), dp(22)).apply { marginEnd = dp(12) })
+        val texts = ui.column()
+        texts.addView(ui.text(attachment.name, 14, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
+        val kind = listOfNotNull(if (attachment.cover) "Cover" else null, if (attachment.image) "Image" else "File", attachment.byteLen?.let(::formatBytes)).joinToString(" · ")
+        val detail = ui.text("$kind · Tap to download", 12, color = p.soft)
+        texts.addView(detail)
+        row.addView(texts, lp(0).apply { weight = 1f })
+        row.addView(IconView(this, "download", p.soft), lp(dp(20), dp(20)).apply { marginStart = dp(8) })
+        row.contentDescription = "${attachment.name}, $kind. Tap to download."
+        box.addView(row)
+        val preview = ui.column()
+        box.addView(preview)
+        var lastBytes: ByteArray? = null
+        fun showPreview(bitmap: Bitmap) {
+            preview.removeAllViews(); preview.addView(ui.gap(8)); preview.addView(previewImage(bitmap, attachment.name, dp(200)))
+            detail.text = if (lastBytes != null) "$kind · Downloaded · Tap to save" else "$kind · Downloaded"
+        }
+        attachmentPreviews.get(attachmentKey(task, attachment))?.let(::showPreview)
+        row.setOnClickListener {
+            val held = lastBytes
+            if (held != null) { saveAttachment(attachment.name, held); return@setOnClickListener }
+            confirmDownload(task, attachment, { detail.text = it }) { bytes ->
+                if (attachment.image) {
+                    showDownloadedImage(task, attachment, bytes) { detail.text = it }?.let { lastBytes = bytes; showPreview(it) }
+                } else {
+                    detail.text = "$kind · Downloaded · Tap to save again"; lastBytes = bytes
+                    saveAttachment(attachment.name, bytes)
+                }
+            }
+        }
+        return box
+    }
 
     private fun defaultClinePrompt(task: TaskCard) =
         "Work only on Taskitty task #${task.id}: ${task.name}\n\n${task.description}\n\n" +
@@ -971,6 +1106,10 @@ class MainActivity : AppCompatActivity() {
         label("DESCRIPTION"); sheet.body.addView(description); description.isEnabled = !remoteNew && !readOnly
         if (task?.tags?.isNotEmpty() == true) { sheet.body.addView(ui.gap(18)); label("TAGS"); sheet.body.addView(ui.text(task.tags.joinToString("  ·  "), 14, color = p.soft)) }
         if (task?.images?.isNotEmpty() == true) { sheet.body.addView(ui.gap(18)); label("IMAGES"); task.images.forEach { image -> taskImageView(image, dp(200))?.let { sheet.body.addView(it); sheet.body.addView(ui.gap(10)) } } }
+        if (task?.attachments?.isNotEmpty() == true) {
+            sheet.body.addView(ui.gap(18)); label("ATTACHMENTS")
+            task.attachments.forEach { attachment -> sheet.body.addView(attachmentRow(task, attachment)); sheet.body.addView(ui.gap(8)) }
+        }
         sheet.body.addView(ui.gap(18))
         var due = restored?.getString("due") ?: task?.due.orEmpty()
         var draftDone = restored?.getBoolean("done") ?: task?.done ?: false
@@ -1000,7 +1139,7 @@ class MainActivity : AppCompatActivity() {
             attach.setOnClickListener {
                 runCatching { clipboardFile() }.onSuccess { (name, bytes) ->
                     attach.isEnabled = false
-                            error.setTextColor(p.soft); error.text = "Uploading clipboard file to your paired desktop…"
+                    error.setTextColor(p.soft); error.text = "Uploading clipboard file to your paired desktop…"
                     lifecycleScope.launch {
                         runCatching {
                             withContext(Dispatchers.IO) {
