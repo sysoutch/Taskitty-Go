@@ -1,5 +1,8 @@
 # Taskitty Android
 
+> **Status: alpha.** See [CONTRIBUTING.md](CONTRIBUTING.md) and
+> [SECURITY.md](SECURITY.md).
+
 A native Android companion with Taskitty Rust's yellow, orange, and blue themes. Browse tasks, capture ideas offline, edit details, and review changes before syncing with a desktop workspace.
 
 ## A familiar workspace
