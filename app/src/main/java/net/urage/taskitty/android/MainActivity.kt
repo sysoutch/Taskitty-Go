@@ -481,7 +481,7 @@ class MainActivity : AppCompatActivity() {
             sheet.dialog.show()
             return
         }
-        sheet.body.addView(ui.text("PROMPT", 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+        sheet.body.addView(ui.label("Prompt")); sheet.body.addView(ui.gap(6))
         val prompt = ui.input("Instructions for Cline", defaultClinePrompt(task), true).apply {
             minLines = 10
             maxLines = 18
@@ -507,7 +507,7 @@ class MainActivity : AppCompatActivity() {
                     .onFailure { feedback.text = it.message ?: "Could not start Cline." }
             }
         }
-        sheet.body.addView(send)
+        sheet.pin(send)
         sheet.dialog.show()
     }
     private fun boardPicker() {
@@ -517,7 +517,7 @@ class MainActivity : AppCompatActivity() {
                 action { model.select(b.id); sheet.dialog.dismiss() }
             }, lp().apply { bottomMargin = dp(10) })
         }
-        sheet.body.addView(ui.button("Connect another workspace", false, "desktop") { sheet.dialog.dismiss(); navigate("Settings"); connectionDialog() })
+        sheet.pin(ui.button("Connect another workspace", false, "desktop") { sheet.dialog.dismiss(); navigate("Settings"); connectionDialog() })
         sheet.dialog.show()
     }
     private fun scrollContent(): LinearLayout {
@@ -557,7 +557,7 @@ class MainActivity : AppCompatActivity() {
             }.apply { isEnabled = !model.busy; alpha = if(model.busy) .5f else 1f })
             if(model.lastSync > 0) { addView(ui.gap(12)); addView(ui.text("Last refreshed " + android.text.format.DateUtils.getRelativeTimeSpanString(model.lastSync), 12, color = p.soft)) }
         })
-        body.addView(ui.gap(24)); body.addView(ui.text("OUTBOX", 11, true, p.soft)); body.addView(ui.gap(12))
+        body.addView(ui.gap(24)); body.addView(ui.label("Outbox")); body.addView(ui.gap(12))
         if (model.queue.isEmpty()) body.addView(ui.text("Nothing waiting to be sent.\nChanges to desktop boards will appear here.", 14, color = p.soft))
         model.queue.forEach { item ->
             body.addView(ui.card().apply {
@@ -568,7 +568,7 @@ class MainActivity : AppCompatActivity() {
                 val conflict = item.conflict.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
                 val fields = conflict?.optJSONArray("fields")?.objects().orEmpty()
                 if (fields.isNotEmpty()) {
-                    addView(ui.gap(12)); addView(ui.text("FIELD-BY-FIELD COMPARISON", 11, true, p.soft))
+                    addView(ui.gap(12)); addView(ui.label("Field-by-field comparison"))
                     fields.forEach { field ->
                         val key = field.optString("key").replace('_', ' ').replaceFirstChar { it.uppercase() }
                         addView(ui.gap(8)); addView(ui.text(key, 14, true))
@@ -644,7 +644,15 @@ class MainActivity : AppCompatActivity() {
         body.addView(ui.text("Personal tasks stay on this phone. Desktop boards are cached here; tap Sync to send pending changes and refresh them. Background sync is not enabled.", 13, color = p.soft))
         body.addView(ui.gap(18)); body.addView(ui.text("Taskitty Android  ·  0.2.0", 12, color = p.soft))
     }
-    private data class Sheet(val dialog: BottomSheetDialog, val body: LinearLayout)
+    private data class Sheet(val dialog: BottomSheetDialog, val body: LinearLayout, val foot: LinearLayout, val footActions: LinearLayout) {
+        /** Puts an action in the foot, where it stays in view; later ones stack under it. */
+        fun pin(action: View) {
+            val params = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            if (footActions.childCount > 0) params.topMargin = (8 * footActions.resources.displayMetrics.density).toInt()
+            footActions.addView(action, params)
+            foot.visibility = View.VISIBLE
+        }
+    }
     private fun automationDialog() {
         val sheet = sheet("Cline task worker", "Your paired desktop runs Cline in the project linked to its Taskitty workspace.")
         val endpoint = model.store.endpoint()
@@ -653,17 +661,23 @@ class MainActivity : AppCompatActivity() {
             sheet.body.addView(ui.gap(16)); sheet.body.addView(ui.button("Connection settings", false, "desktop") { sheet.dialog.dismiss(); connectionDialog() })
             sheet.dialog.show(); return
         }
-        val api = TaskittyApi(endpoint, model.store.token(), model.store.workspace())
+        // A saved address the endpoint policy rejects used to crash the app here.
+        // The policy stays as strict as it is; the sheet says why and offers the way to fix it.
+        val api = runCatching { TaskittyApi(endpoint, model.store.token(), model.store.workspace()) }.getOrElse { rejected ->
+            sheet.body.addView(ui.text(rejected.message ?: "This desktop address cannot be used.", 14, color = p.danger))
+            sheet.body.addView(ui.gap(16)); sheet.body.addView(ui.button("Connection settings", false, "desktop") { sheet.dialog.dismiss(); connectionDialog() })
+            sheet.dialog.show(); return
+        }
         val feedback = ui.text("Loading desktop worker settings…", 13, color = p.soft)
         fun field(label: String, hint: String): EditText {
-            sheet.body.addView(ui.text(label, 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+            sheet.body.addView(ui.label(label)); sheet.body.addView(ui.gap(6))
             return ui.input(hint, "").also { sheet.body.addView(it); sheet.body.addView(ui.gap(14)) }
         }
-        val project = field("PROJECT DIRECTORY", "C:\\Files\\github\\my-project")
-        val workspace = field("TASKITTY WORKSPACE", model.store.workspace()).apply { setText(model.store.workspace()); isEnabled = false }
-        val provider = field("CLINE PROVIDER", "lmstudio")
-        val modelField = field("MODEL", "ngquocvinh/Qwen3.8-35B-A3B-Distill-GGUF")
-        val interval = field("RUN EVERY", "60").apply { inputType = InputType.TYPE_CLASS_NUMBER }
+        val project = field("Project directory", "C:\\Files\\github\\my-project")
+        val workspace = field("Taskitty workspace", model.store.workspace()).apply { setText(model.store.workspace()); isEnabled = false }
+        val provider = field("Cline provider", "lmstudio")
+        val modelField = field("Model", "ngquocvinh/Qwen3.8-35B-A3B-Distill-GGUF")
+        val interval = field("Run every", "60").apply { inputType = InputType.TYPE_CLASS_NUMBER }
         val intervalUnit = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Minutes", "Hours", "Days"))
             minimumHeight = dp(52); background = ui.shape(p.white, 14, p.line)
@@ -688,7 +702,7 @@ class MainActivity : AppCompatActivity() {
                 }.onFailure { feedback.text = it.message ?: "Could not load worker settings." }
             }
         }
-        sheet.body.addView(ui.button("Save worker settings", true, "check") {
+        sheet.pin(ui.button("Save worker settings", true, "check") {
             val minutes = interval.text.toString().toLongOrNull()?.let { amount ->
                 val factor = listOf(1L, 60L, 1440L)[intervalUnit.selectedItemPosition.coerceIn(0, 2)]
                 if (amount > Long.MAX_VALUE / factor) null else amount * factor
@@ -708,7 +722,7 @@ class MainActivity : AppCompatActivity() {
         val taskId = ui.input("Task ID", "").apply { inputType = InputType.TYPE_CLASS_NUMBER }
         val cachedTasks = if (model.onlineMode) emptyList() else model.boards.flatMap { it.lists }.flatMap { it.tasks }.filter { it.id > 0 && !it.done }
         if (cachedTasks.isNotEmpty()) {
-            sheet.body.addView(ui.text("CHOOSE A CACHED TASK", 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+            sheet.body.addView(ui.label("Choose a cached task")); sheet.body.addView(ui.gap(6))
             val taskPicker = Spinner(this).apply {
                 adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                     listOf("Choose a task…") + cachedTasks.map { "#${it.id}  ${it.name.take(55)}" })
@@ -723,7 +737,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        sheet.body.addView(ui.text("SPECIFIC TASK ID", 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+        sheet.body.addView(ui.label("Specific task ID")); sheet.body.addView(ui.gap(6))
         sheet.body.addView(taskId); sheet.body.addView(ui.gap(14))
         fun runTask(id: Long?) {
             lifecycleScope.launch {
@@ -741,29 +755,46 @@ class MainActivity : AppCompatActivity() {
         sheet.body.addView(ui.gap(8)); sheet.body.addView(ui.button("Refresh worker status", false, "sync") { refresh() })
         sheet.dialog.show(); refresh()
     }
+    /**
+     * Every bottom sheet reads head, body, foot, like the desktop app's dialogs:
+     * the head names the sheet and holds the way out, the body scrolls, and the
+     * foot keeps the sheet's main action in view however long the body is.
+     */
     private fun sheet(title: String, subtitle: String): Sheet {
         val dialog = BottomSheetDialog(this)
-        val body = ui.column().apply { setPadding(dp(24), dp(16), dp(24), dp(32)); setBackgroundColor(p.rail) }
+        val head = ui.column().apply { setPadding(dp(24), dp(12), dp(12), dp(14)); setBackgroundColor(p.list) }
         val heading = ui.row()
-        heading.addView(ui.text(title, 24, true), lp(0).apply { weight = 1f })
+        heading.addView(ui.text(title, 22, true), lp(0).apply { weight = 1f })
         heading.addView(ui.iconButton("close", "Close") { dialog.cancel() }, lp(dp(48), dp(48)))
-        body.addView(heading); body.addView(ui.text(subtitle, 13, color = p.soft)); body.addView(ui.gap(22))
-        dialog.setContentView(ScrollView(this).apply { addView(body); isFillViewport = true })
+        head.addView(heading)
+        if (subtitle.isNotBlank()) head.addView(ui.text(subtitle, 13, color = p.soft), lp().apply { marginEnd = dp(12) })
+        val body = ui.column().apply { setPadding(dp(24), dp(20), dp(24), dp(28)) }
+        // Hidden until a sheet pins an action; sheets that only inform have no foot.
+        val footActions = ui.column().apply { setPadding(dp(24), dp(12), dp(24), dp(16)) }
+        val foot = ui.column().apply { visibility = View.GONE; addView(ui.divider()); addView(footActions) }
+        val root = ui.column().apply { setBackgroundColor(p.rail) }
+        root.addView(head); root.addView(ui.divider())
+        // Weighted so the body gives way (and scrolls) when the sheet is taller than the screen.
+        root.addView(ScrollView(this).apply { addView(body); isFillViewport = true }, lp(-1, -2).apply { weight = 1f })
+        root.addView(foot)
+        dialog.setContentView(root)
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dialog.setOnShowListener {
             dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
             dialog.behavior.skipCollapsed = true
+            // The sheet's own container shows under the foot, behind the system navigation bar; give it the sheet's colour.
+            dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.setBackgroundColor(p.rail)
         }
-        return Sheet(dialog, body)
+        return Sheet(dialog, body, foot, footActions)
     }
     private fun onlineConnectionDialog() {
         val sheet = sheet("Online shared workspace", "Sign in to your Taskitty shared workspace service.")
         fun field(label: String, value: String, hint: String): EditText {
-            sheet.body.addView(ui.text(label, 12, true, p.soft))
+            sheet.body.addView(ui.label(label))
             sheet.body.addView(ui.gap(6))
             return ui.input(hint, value).also { sheet.body.addView(it); sheet.body.addView(ui.gap(16)) }
         }
-        val url = field("SERVICE URL", model.store.onlineEndpoint(), "https://taskitty.urage.net").apply {
+        val url = field("Service URL", model.store.onlineEndpoint(), "https://taskitty.urage.net").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         }
         val feedback = ui.text("", 13, color = p.soft)
@@ -772,7 +803,7 @@ class MainActivity : AppCompatActivity() {
         var selectedWorkspaceName = model.store.onlineWorkspaceName()
         var selectedWorkspaceOwner = false
         val signedOut = ui.column()
-        signedOut.addView(ui.text("ACCOUNT EMAIL", 12, true, p.soft))
+        signedOut.addView(ui.label("Account email"))
         signedOut.addView(ui.gap(6))
         val email = ui.input("you@example.com", "").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
@@ -780,7 +811,7 @@ class MainActivity : AppCompatActivity() {
         }
         signedOut.addView(email)
         signedOut.addView(ui.gap(16))
-        signedOut.addView(ui.text("ACCOUNT PASSWORD", 12, true, p.soft))
+        signedOut.addView(ui.label("Account password"))
         signedOut.addView(ui.gap(6))
         val password = ui.input("Password", "").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -789,7 +820,7 @@ class MainActivity : AppCompatActivity() {
         }
         signedOut.addView(password)
         signedOut.addView(ui.gap(14))
-        signedOut.addView(ui.text("REMEMBER ON THIS DEVICE", 12, true, p.soft))
+        signedOut.addView(ui.label("Remember on this device"))
         val remember = android.widget.RadioGroup(this).apply { orientation = android.widget.RadioGroup.VERTICAL }
         val rememberIds = mapOf("none" to View.generateViewId(), "email" to View.generateViewId(), "email_password" to View.generateViewId())
         listOf("none" to "Do not save email or password", "email" to "Save email", "email_password" to "Save email and password").forEach { (mode, label) ->
@@ -810,7 +841,7 @@ class MainActivity : AppCompatActivity() {
         signedIn.addView(ui.gap(10))
         sheet.body.addView(signedIn)
         signedIn.visibility = View.GONE
-        sheet.body.addView(ui.text("SHARED WORKSPACE", 12, true, p.soft))
+        sheet.body.addView(ui.label("Shared workspace"))
         sheet.body.addView(ui.gap(6))
         val choices = ui.column().apply {
             background = ui.shape(p.white, 14, p.line)
@@ -925,7 +956,7 @@ class MainActivity : AppCompatActivity() {
                 }.show()
         })
         sheet.body.addView(ui.gap(10))
-        sheet.body.addView(ui.button("Use shared workspace", true, "check") {
+        sheet.pin(ui.button("Use shared workspace", true, "check") {
             try {
                 val endpoint = serviceUrl()
                 require(endpoint.startsWith("https://")) { "Shared services must use HTTPS." }
@@ -960,20 +991,20 @@ class MainActivity : AppCompatActivity() {
     private fun connectionDialog() {
         val sheet = sheet("Connect your desktop", "Use the connection details from Taskitty Rust.")
         fun field(label: String, value: String, hint: String): EditText {
-            sheet.body.addView(ui.text(label, 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+            sheet.body.addView(ui.label(label)); sheet.body.addView(ui.gap(6))
             return ui.input(hint, value).also { sheet.body.addView(it); sheet.body.addView(ui.gap(16)) }
         }
-        val url = field("SERVER ADDRESS", model.store.endpoint(), "https://your-desktop.example").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
-        val token = field("PAIRING CODE OR DEVICE TOKEN", "", if(model.store.endpoint().isBlank()) "Enter the one-time code from Taskitty Rust" else "Leave blank to keep saved token").apply {
+        val url = field("Server address", model.store.endpoint(), "https://your-desktop.example").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
+        val token = field("Pairing code or device token", "", if(model.store.endpoint().isBlank()) "Enter the one-time code from Taskitty Rust" else "Leave blank to keep saved token").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; isSaveEnabled = false
         }
-        val fingerprint = field("TLS FINGERPRINT (HTTPS COMPANION ONLY)", model.store.tlsFingerprint(), "SHA-256 fingerprint shown in Taskitty Rust").apply {
+        val fingerprint = field("TLS fingerprint (HTTPS companion only)", model.store.tlsFingerprint(), "SHA-256 fingerprint shown in Taskitty Rust").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO; isSaveEnabled = false
         }
         var selectedWorkspacePath = model.store.workspace().takeIf { it.isNotBlank() }
-        sheet.body.addView(ui.text("WORKSPACE", 12, true, p.soft)); sheet.body.addView(ui.gap(6))
+        sheet.body.addView(ui.label("Workspace")); sheet.body.addView(ui.gap(6))
         val workspaceTree = ui.column().apply { background = ui.shape(p.white, 14, p.line); setPadding(dp(8), dp(8), dp(8), dp(8)) }
         val collapsedFolders = mutableSetOf<Long>()
         fun renderWorkspaceTree(groups: List<DesktopWorkspaceGroup>, workspaces: List<DesktopWorkspace>) {
@@ -1059,7 +1090,7 @@ class MainActivity : AppCompatActivity() {
                 }.onFailure { e -> feedback.setTextColor(p.danger); feedback.text = e.message ?: "Could not load desktop workspaces." }
             }
         }); sheet.body.addView(ui.gap(14))
-        sheet.body.addView(ui.button("Save connection", true, "check") {
+        sheet.pin(ui.button("Save connection", true, "check") {
             try {
                 val parsed = url.text.toString().trim().trimEnd('/').toHttpUrlOrNull()
                 require(parsed != null && parsed.username.isBlank() && parsed.password.isBlank() && parsed.query == null && parsed.fragment == null) { "Enter a valid server address without credentials or a query." }
@@ -1092,9 +1123,9 @@ class MainActivity : AppCompatActivity() {
         editor = sheet.dialog
         val name = ui.input("What needs doing?", restored?.getString("name") ?: task?.name.orEmpty())
         val description = ui.input("Notes, links, or a little context…", restored?.getString("description") ?: task?.description.orEmpty(), true)
-        fun label(text: String) { sheet.body.addView(ui.text(text, 11, true, p.soft)); sheet.body.addView(ui.gap(7)) }
-        label("TASK TITLE"); sheet.body.addView(name); name.isEnabled = !readOnly; sheet.body.addView(ui.gap(18))
-        label("LIST")
+        fun label(text: String) { sheet.body.addView(ui.label(text)); sheet.body.addView(ui.gap(7)) }
+        label("Task title"); sheet.body.addView(name); name.isEnabled = !readOnly; sheet.body.addView(ui.gap(18))
+        label("List")
         val list = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, lists.map { it.name })
             minimumHeight = dp(52); background = ui.shape(p.white,14,p.line)
@@ -1103,11 +1134,11 @@ class MainActivity : AppCompatActivity() {
             contentDescription = "Task list"
         }
         sheet.body.addView(list); sheet.body.addView(ui.gap(18))
-        label("DESCRIPTION"); sheet.body.addView(description); description.isEnabled = !remoteNew && !readOnly
-        if (task?.tags?.isNotEmpty() == true) { sheet.body.addView(ui.gap(18)); label("TAGS"); sheet.body.addView(ui.text(task.tags.joinToString("  ·  "), 14, color = p.soft)) }
-        if (task?.images?.isNotEmpty() == true) { sheet.body.addView(ui.gap(18)); label("IMAGES"); task.images.forEach { image -> taskImageView(image, dp(200))?.let { sheet.body.addView(it); sheet.body.addView(ui.gap(10)) } } }
+        label("Description"); sheet.body.addView(description); description.isEnabled = !remoteNew && !readOnly
+        if (task?.tags?.isNotEmpty() == true) { sheet.body.addView(ui.gap(18)); label("Tags"); sheet.body.addView(ui.text(task.tags.joinToString("  ·  "), 14, color = p.soft)) }
+        if (task?.images?.isNotEmpty() == true) { sheet.body.addView(ui.gap(18)); label("Images"); task.images.forEach { image -> taskImageView(image, dp(200))?.let { sheet.body.addView(it); sheet.body.addView(ui.gap(10)) } } }
         if (task?.attachments?.isNotEmpty() == true) {
-            sheet.body.addView(ui.gap(18)); label("ATTACHMENTS")
+            sheet.body.addView(ui.gap(18)); label("Attachments")
             task.attachments.forEach { attachment -> sheet.body.addView(attachmentRow(task, attachment)); sheet.body.addView(ui.gap(8)) }
         }
         sheet.body.addView(ui.gap(18))
@@ -1123,8 +1154,10 @@ class MainActivity : AppCompatActivity() {
             DatePickerDialog(this, { _, y, m, day -> due = LocalDate.of(y,m+1,day).atStartOfDay().toInstant(ZoneOffset.UTC).toString(); dateText.text = "Due ${due.take(10)}"; remember() }, d.year,d.monthValue-1,d.dayOfMonth).show()
         }
         date.isEnabled = !remoteNew && !readOnly
-        sheet.body.addView(date)
-        if(!remoteNew && !readOnly) { sheet.body.addView(ui.gap(8)); sheet.body.addView(ui.button("Clear due date", icon = "close") { due = ""; dateText.text = "Add due date"; remember() }) }
+        label("Due date")
+        val dueRow = ui.row(); dueRow.addView(date, lp(0).apply { weight = 1f })
+        if(!remoteNew && !readOnly) dueRow.addView(ui.iconButton("close", "Clear due date") { due = ""; dateText.text = "Add due date"; remember() }, lp(dp(48), dp(48)).apply { marginStart = dp(8) })
+        sheet.body.addView(dueRow)
         val done = CheckBox(this).apply { text = "Mark as completed"; isChecked = restored?.getBoolean("done") ?: task?.done ?: false; minHeight = dp(48); setTextColor(p.text); buttonTintList = ColorStateList.valueOf(p.strong); isEnabled = !remoteNew && !readOnly }
         sheet.body.addView(done); sheet.body.addView(ui.gap(12))
         if (task != null) {
@@ -1159,7 +1192,7 @@ class MainActivity : AppCompatActivity() {
             }
             sheet.body.addView(attach); sheet.body.addView(ui.gap(12))
         }
-        if (!readOnly) sheet.body.addView(ui.button(if(task == null) "Create task" else "Save changes", true, "check") {
+        if (!readOnly) sheet.pin(ui.button(if(task == null) "Create task" else "Save changes", true, "check") {
             try {
                 model.saveTask(task, name.text.toString(), description.text.toString(), lists[list.selectedItemPosition].id, done.isChecked, due)
                 draft = null; sheet.dialog.dismiss(); message("Saved on this device")

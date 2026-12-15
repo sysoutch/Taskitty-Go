@@ -132,6 +132,10 @@ class Design(val ctx: Context, val p: Palette) {
         background = shape(p.white, Tokens.RADIUS_LG, p.line); setPadding(dp(18), dp(18), dp(18), dp(18))
         elevation = dp(Tokens.ELEVATION_CARD).toFloat()
     }
+    /** Name of a field or group inside a sheet or screen. Sentence case: all-caps labels shout and read slower. */
+    fun label(value: String) = text(value, 13, true, p.soft)
+    /** Hairline between the bands of a sheet (head, body, foot). */
+    fun divider() = View(ctx).apply { setBackgroundColor(p.line); layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(Tokens.STROKE)); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
     fun gap(height: Int = 12) = View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, dp(height)); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
 }
 
