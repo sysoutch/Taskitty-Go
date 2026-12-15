@@ -1,6 +1,8 @@
 <resources>
     <style name="Theme.Taskitty" parent="Theme.Material3.Light.NoActionBar">
-        <item name="android:fontFamily">sans</item>
+        <!-- Quicksand for everything the theme draws itself: dialogs, pickers, snackbars. -->
+        <item name="android:fontFamily">@font/quicksand_family</item>
+        <item name="fontFamily">@font/quicksand_family</item>
         <item name="android:colorAccent">#9E4200</item>
         <item name="colorPrimary">#9E4200</item>
         <item name="colorOnPrimary">#FFFFFF</item>

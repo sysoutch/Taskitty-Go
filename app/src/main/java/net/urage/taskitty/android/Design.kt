@@ -5,15 +5,62 @@ import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.ColorUtils
+
+/**
+ * Size, radius and spacing steps every screen draws from (dp, or sp for text).
+ * They follow the same scale as the desktop app's base/_tokens.scss so both
+ * clients read as one product.
+ */
+object Tokens {
+    /** Corner radii: chips and thumbnails, controls, cards and sheets. */
+    const val RADIUS_SM = 10
+    const val RADIUS_MD = 14
+    const val RADIUS_LG = 20
+
+    /** Smallest comfortable touch target (Material guidance). */
+    const val TOUCH_MIN = 48
+    const val FIELD_MIN = 52
+
+    /** Nothing in the app is set smaller than this; 10-11sp labels were hard to read. */
+    const val TEXT_MIN_SP = 12
+    const val TEXT_BODY_SP = 14
+    const val TEXT_FIELD_SP = 16
+
+    const val STROKE = 1
+    /** A focused field doubles its outline so the active one is obvious. */
+    const val STROKE_FOCUS = 2
+
+    /** Resting lift of cards and primary buttons. */
+    const val ELEVATION_CARD = 2
+    const val ELEVATION_BUTTON = 3
+
+    /** Ripple tint for a press on any surface: 13% black. */
+    const val PRESSED_OVERLAY = 0x22000000
+
+    /** Quicksand weights the UI uses (the bundled file carries 300-700). */
+    const val WEIGHT_REGULAR = 500
+    const val WEIGHT_BOLD = 700
+}
 
 /** Exact Taskitty light-family tokens from desktop base/_foundation.scss. */
 data class Palette(val id: String, val label: String, val shell: Int, val rail: Int, val panel: Int, val list: Int, val line: Int, val accent: Int, val strong: Int) {
     val text = Color.rgb(45, 38, 9)
     val soft = Color.rgb(93, 84, 38)
     val white = Color.WHITE
+    /** Errors and destructive actions. */
+    val danger = Color.rgb(155, 36, 59)
+    /** "Completed" badge: text and its pale fill. */
+    val success = Color.rgb(37, 107, 50)
+    val successWash = Color.rgb(230, 244, 230)
+    /** Dark or white text, whichever has the stronger contrast on the given fill (dark on orange, white on blue). */
+    fun readableOn(fill: Int) = if (ColorUtils.calculateContrast(text, fill) >= ColorUtils.calculateContrast(white, fill)) text else white
     companion object {
         private fun c(s: String) = Color.parseColor(s)
         val all = listOf(
@@ -32,33 +79,59 @@ class Design(val ctx: Context, val p: Palette) {
     }
     fun column() = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     fun row() = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-    fun text(value: String, size: Int = 14, bold: Boolean = false, color: Int = p.text) = TextView(ctx).apply {
-        text = value; textSize = size.toFloat(); setTextColor(color)
-        typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+    /** Quicksand, the brand face the desktop app and website use; null only if the resource cannot load. */
+    private val brandFont: Typeface? = runCatching { ResourcesCompat.getFont(ctx, R.font.quicksand_family) }.getOrNull()
+
+    /** The brand face at the regular or bold weight, falling back to the system sans. */
+    fun typeface(bold: Boolean): Typeface {
+        val base = brandFont ?: return Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+        // Exact weights need API 28; older devices pick the family's nearest style.
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) Typeface.create(base, if (bold) Tokens.WEIGHT_BOLD else Tokens.WEIGHT_REGULAR, false)
+        else Typeface.create(base, if (bold) Typeface.BOLD else Typeface.NORMAL)
+    }
+
+    fun text(value: String, size: Int = Tokens.TEXT_BODY_SP, bold: Boolean = false, color: Int = p.text) = TextView(ctx).apply {
+        text = value; textSize = maxOf(size, Tokens.TEXT_MIN_SP).toFloat(); setTextColor(color)
+        typeface = typeface(bold)
         setLineSpacing(dp(2).toFloat(), 1f)
     }
-    fun button(label: String, primary: Boolean = false, icon: String? = null, action: () -> Unit): LinearLayout = row().apply {
-        minimumHeight = dp(48); gravity = Gravity.CENTER; setPadding(dp(16), dp(10), dp(16), dp(10))
+    /** [danger] marks a destructive action (delete): red label and outline, never a filled button. */
+    fun button(label: String, primary: Boolean = false, icon: String? = null, danger: Boolean = false, action: () -> Unit): LinearLayout = row().apply {
+        minimumHeight = dp(Tokens.TOUCH_MIN); gravity = Gravity.CENTER; setPadding(dp(16), dp(10), dp(16), dp(10))
         val bg = if (primary) p.accent else p.white
-        val fg = if (primary && p.id == "orange") p.white else p.text
-        background = RippleDrawable(ColorStateList.valueOf(0x22000000), shape(bg, 14, if (primary) null else p.line), null)
+        // Text follows the fill: white on the blue accent, dark on orange and white.
+        val fg = if (danger) p.danger else p.readableOn(bg)
+        background = RippleDrawable(ColorStateList.valueOf(Tokens.PRESSED_OVERLAY), shape(bg, Tokens.RADIUS_MD, if (primary) null else if (danger) p.danger else p.line), null)
+        // The main action on a screen sits a little above the rest.
+        if (primary) elevation = dp(Tokens.ELEVATION_BUTTON).toFloat()
         if (icon != null) addView(IconView(ctx, icon, fg), LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(8) })
-        addView(text(label, 14, true, fg)); isClickable = true; isFocusable = true; contentDescription = label
+        addView(text(label, Tokens.TEXT_BODY_SP, true, fg)); isClickable = true; isFocusable = true; contentDescription = label
         setOnClickListener { action() }
     }
     fun iconButton(icon: String, description: String, action: () -> Unit) = FrameLayout(ctx).apply {
-        minimumWidth = dp(48); minimumHeight = dp(48); contentDescription = description
-        background = RippleDrawable(ColorStateList.valueOf(0x22000000), shape(p.rail, 16), null)
+        minimumWidth = dp(Tokens.TOUCH_MIN); minimumHeight = dp(Tokens.TOUCH_MIN); contentDescription = description
+        background = RippleDrawable(ColorStateList.valueOf(Tokens.PRESSED_OVERLAY), shape(p.rail, 16), null)
         addView(IconView(ctx, icon, p.text), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
         isClickable = true; isFocusable = true; setOnClickListener { action() }
     }
+    /** Field background: a thin outline at rest, a thicker accent-coloured one while typing. */
+    private fun fieldBackground() = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
+            setColor(p.white); cornerRadius = dp(Tokens.RADIUS_MD).toFloat(); setStroke(dp(Tokens.STROKE_FOCUS), p.strong)
+        })
+        addState(intArrayOf(), shape(p.white, Tokens.RADIUS_MD, p.line))
+    }
     fun input(hintText: String, value: String = "", multiline: Boolean = false) = EditText(ctx).apply {
-        hint = hintText; setText(value); textSize = 16f; setTextColor(p.text); setHintTextColor(p.soft)
-        background = shape(p.white, 14, p.line); setPadding(dp(14), dp(12), dp(14), dp(12)); minimumHeight = dp(52)
+        hint = hintText; setText(value); textSize = Tokens.TEXT_FIELD_SP.toFloat(); setTextColor(p.text); setHintTextColor(p.soft)
+        typeface = typeface(false)
+        background = fieldBackground(); setPadding(dp(14), dp(12), dp(14), dp(12)); minimumHeight = dp(Tokens.FIELD_MIN)
         inputType = android.text.InputType.TYPE_CLASS_TEXT or if(multiline) android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES else android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         if (multiline) { minLines = 3; gravity = Gravity.TOP } else setSingleLine(true)
     }
-    fun card() = column().apply { background = shape(p.white, 20, p.line); setPadding(dp(18), dp(18), dp(18), dp(18)) }
+    fun card() = column().apply {
+        background = shape(p.white, Tokens.RADIUS_LG, p.line); setPadding(dp(18), dp(18), dp(18), dp(18))
+        elevation = dp(Tokens.ELEVATION_CARD).toFloat()
+    }
     fun gap(height: Int = 12) = View(ctx).apply { layoutParams = LinearLayout.LayoutParams(1, dp(height)); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
 }
 

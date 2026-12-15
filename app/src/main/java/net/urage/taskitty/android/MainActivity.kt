@@ -217,7 +217,7 @@ class MainActivity : AppCompatActivity() {
                 addView(ui.text(model.onlineWorkspaceName, 19, true, p.text))
                 addView(ui.gap(4))
                 addView(ui.text(model.status, 13, color = p.soft))
-                model.error?.let { addView(ui.gap(6)); addView(ui.text(it, 13, color = 0xff9b243b.toInt())) }
+                model.error?.let { addView(ui.gap(6)); addView(ui.text(it, 13, color = p.danger)) }
             })
             controls.addView(ui.gap(12))
         }
@@ -317,7 +317,7 @@ class MainActivity : AppCompatActivity() {
         val top = ui.row()
         top.addView(ui.text(listName.uppercase(Locale.getDefault()), 10, true, p.strong).apply { letterSpacing = .1f }, lp(0).apply { weight = 1f })
         if (task.pending) top.addView(badge("Pending sync"))
-        else if (task.done) top.addView(badge("Completed", 0xffe6f4e6.toInt(), 0xff256b32.toInt()))
+        else if (task.done) top.addView(badge("Completed", p.successWash, p.success))
         else if (task.onHold) top.addView(badge("On hold"))
         else if (task.doing) top.addView(badge("In progress"))
         addView(top); addView(ui.gap(10))
@@ -407,7 +407,7 @@ class MainActivity : AppCompatActivity() {
         inner.addView(hint, lp(-1))
         frame.addView(inner, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         frame.isClickable = true; frame.isFocusable = true; frame.contentDescription = "Cover image ${cover.name}. Tap to download."
-        frame.foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22000000), null, ui.shape(p.white, 12))
+        frame.foreground = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Tokens.PRESSED_OVERLAY), null, ui.shape(p.white, 12))
         frame.setOnClickListener {
             confirmDownload(task, cover, { hint.text = it }) { bytes ->
                 showDownloadedImage(task, cover, bytes) { hint.text = it }?.let { bitmap ->
@@ -423,7 +423,7 @@ class MainActivity : AppCompatActivity() {
         val box = ui.column()
         val row = ui.row().apply {
             minimumHeight = dp(56); setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22000000), ui.shape(p.white, 14, p.line), null)
+            background = android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(Tokens.PRESSED_OVERLAY), ui.shape(p.white, 14, p.line), null)
             isClickable = true; isFocusable = true
         }
         row.addView(IconView(this, if (attachment.image) "image" else "file", p.strong), lp(dp(22), dp(22)).apply { marginEnd = dp(12) })
@@ -550,7 +550,7 @@ class MainActivity : AppCompatActivity() {
         body.addView(ui.card().apply {
             addView(ui.text(if (model.busy) "Syncing…" else if(model.queue.any { it.state == "review" }) "A change needs your review" else if(model.store.endpoint().isBlank()) "Ready when you are" else if(model.error != null) "Desktop is unavailable" else "${model.queue.size} changes waiting", 20, true))
             addView(ui.gap(10)); addView(ui.text(model.status, 14, color = p.soft))
-            model.error?.let { addView(ui.gap(8)); addView(ui.text(it, 13, color = 0xff9b243b.toInt())) }
+            model.error?.let { addView(ui.gap(8)); addView(ui.text(it, 13, color = p.danger)) }
             addView(ui.gap(16))
             addView(ui.button(if(model.store.endpoint().isBlank()) "Connect desktop" else "Sync now", true, "sync") {
                 if(model.store.endpoint().isBlank()) connectionDialog() else model.sync()
@@ -1026,12 +1026,12 @@ class MainActivity : AppCompatActivity() {
         if (savedWorkspace != null) renderWorkspaceTree(emptyList(), listOf(savedWorkspace))
         else workspaceTree.addView(ui.text("Load workspaces to choose where your changes go.", 13, color = p.soft).apply { setPadding(dp(10), dp(12), dp(10), dp(12)) })
         sheet.body.addView(workspaceTree); sheet.body.addView(ui.gap(12))
-        val feedback = ui.text("", 13, color = 0xff9b243b.toInt()); sheet.body.addView(feedback)
+        val feedback = ui.text("", 13, color = p.danger); sheet.body.addView(feedback)
         sheet.body.addView(ui.button("Scan this Wi-Fi", false, "search") {
             feedback.setTextColor(p.soft); feedback.text = "Scanning this Wi-Fi network for Taskitty desktops…"
             lifecycleScope.launch {
                 val found = withContext(Dispatchers.IO) { DesktopDiscovery.scan(this@MainActivity) }
-                if (found.isEmpty()) { feedback.setTextColor(0xff9b243b.toInt()); feedback.text = "No companion endpoint found. Enable it in Taskitty Rust Settings, then try again." }
+                if (found.isEmpty()) { feedback.setTextColor(p.danger); feedback.text = "No companion endpoint found. Enable it in Taskitty Rust Settings, then try again." }
                 else { url.setText(found.first()); feedback.setTextColor(p.soft); feedback.text = "Found ${found.size} companion endpoint${if(found.size == 1) "" else "s"}. Select the address, enter its pairing token, then load workspaces." }
             }
         }); sheet.body.addView(ui.gap(10))
@@ -1044,7 +1044,7 @@ class MainActivity : AppCompatActivity() {
                 val pin = fingerprint.text.toString().trim()
                 runCatching { withContext(Dispatchers.IO) { TaskittyApi(endpoint, "", "", pin).pair(code, "Android companion") } }.onSuccess { deviceToken ->
                     token.setText(deviceToken); feedback.text = "Paired. Your device token is ready; now load workspaces."
-                }.onFailure { e -> feedback.setTextColor(0xff9b243b.toInt()); feedback.text = e.message ?: "Could not pair this phone." }
+                }.onFailure { e -> feedback.setTextColor(p.danger); feedback.text = e.message ?: "Could not pair this phone." }
             }
         }); sheet.body.addView(ui.gap(10))
         sheet.body.addView(ui.button("Load workspaces", false, "desktop") {
@@ -1056,7 +1056,7 @@ class MainActivity : AppCompatActivity() {
                 val pin = fingerprint.text.toString().trim()
                 runCatching { withContext(Dispatchers.IO) { val api = TaskittyApi(endpoint, secret, "", pin); api.workspaces() to api.workspaceGroups() } }.onSuccess { (choices, folders) ->
                     renderWorkspaceTree(folders, choices); feedback.text = "Choose the workspace you want to sync."
-                }.onFailure { e -> feedback.setTextColor(0xff9b243b.toInt()); feedback.text = e.message ?: "Could not load desktop workspaces." }
+                }.onFailure { e -> feedback.setTextColor(p.danger); feedback.text = e.message ?: "Could not load desktop workspaces." }
             }
         }); sheet.body.addView(ui.gap(14))
         sheet.body.addView(ui.button("Save connection", true, "check") {
@@ -1124,7 +1124,7 @@ class MainActivity : AppCompatActivity() {
         }
         date.isEnabled = !remoteNew && !readOnly
         sheet.body.addView(date)
-        if(!remoteNew && !readOnly) sheet.body.addView(ui.button("Clear due date") { due = ""; dateText.text = "Add due date"; remember() })
+        if(!remoteNew && !readOnly) { sheet.body.addView(ui.gap(8)); sheet.body.addView(ui.button("Clear due date", icon = "close") { due = ""; dateText.text = "Add due date"; remember() }) }
         val done = CheckBox(this).apply { text = "Mark as completed"; isChecked = restored?.getBoolean("done") ?: task?.done ?: false; minHeight = dp(48); setTextColor(p.text); buttonTintList = ColorStateList.valueOf(p.strong); isEnabled = !remoteNew && !readOnly }
         sheet.body.addView(done); sheet.body.addView(ui.gap(12))
         if (task != null) {
@@ -1133,7 +1133,7 @@ class MainActivity : AppCompatActivity() {
             })
             sheet.body.addView(ui.gap(12))
         }
-        val error = ui.text("", 13, color = 0xff9b243b.toInt()); sheet.body.addView(error)
+        val error = ui.text("", 13, color = p.danger); sheet.body.addView(error)
         if (task != null && task.id > 0 && task.listId > 0 && !model.onlineMode) {
             val attach = ui.button("Attach clipboard file", false, "image") {}
             attach.setOnClickListener {
@@ -1152,7 +1152,7 @@ class MainActivity : AppCompatActivity() {
                             model.sync()
                         }.onFailure { e ->
                             attach.isEnabled = true
-                            error.setTextColor(0xff9b243b.toInt()); error.text = e.message ?: "Could not upload the clipboard file."
+                            error.setTextColor(p.danger); error.text = e.message ?: "Could not upload the clipboard file."
                         }
                     }
                 }.onFailure { e -> error.text = e.message ?: "Could not read the clipboard file." }
@@ -1166,7 +1166,7 @@ class MainActivity : AppCompatActivity() {
             } catch(e: Exception) { error.text = e.message; if(name.text.isBlank()) { name.error = "A title is required"; name.requestFocus() } }
         })
         if(task != null && task.listId < 0) {
-            sheet.body.addView(ui.gap(12)); sheet.body.addView(ui.button("Delete task") {
+            sheet.body.addView(ui.gap(12)); sheet.body.addView(ui.button("Delete task", icon = "trash", danger = true) {
                 MaterialAlertDialogBuilder(this).setTitle("Delete this task?").setMessage("This removes “${task.name}” from this device.")
                     .setNegativeButton("Keep task", null).setPositiveButton("Delete") { _, _ -> action { model.deleteLocal(task); draft = null; sheet.dialog.dismiss() } }.show()
             })

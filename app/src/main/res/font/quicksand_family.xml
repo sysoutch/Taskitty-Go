@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quicksand (SIL Open Font License), the brand face shared with the desktop
+     app and the website. One variable file carries weights 300-700; these two
+     entries name the weights the UI uses. Regular is 500 rather than 400:
+     Quicksand's thin strokes read too light at phone text sizes. -->
+<font-family xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <font
+        android:font="@font/quicksand"
+        android:fontStyle="normal"
+        android:fontVariationSettings="'wght' 500"
+        android:fontWeight="500"
+        app:font="@font/quicksand"
+        app:fontStyle="normal"
+        app:fontVariationSettings="'wght' 500"
+        app:fontWeight="500" />
+    <font
+        android:font="@font/quicksand"
+        android:fontStyle="normal"
+        android:fontVariationSettings="'wght' 700"
+        android:fontWeight="700"
+        app:font="@font/quicksand"
+        app:fontStyle="normal"
+        app:fontVariationSettings="'wght' 700"
+        app:fontWeight="700" />
+</font-family>
