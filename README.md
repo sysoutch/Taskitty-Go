@@ -102,6 +102,30 @@ project root. A signed release build produces
 `app/build/outputs/apk/release/app-release.apk`; build an AAB with
 `./gradlew.bat :app:bundleRelease` for Google Play.
 
+### GitHub APK releases
+
+The Android APK release workflow builds signed universal, arm64-v8a,
+armeabi-v7a, x86, and x86_64 APKs and verifies their signatures. The
+universal APK is the recommended download; the architecture-specific APKs
+currently contain the same Kotlin app and may not be substantially smaller.
+The Rust sync-core experiment is not bundled in any of them.
+
+Configure these repository Actions secrets using the **same release key** used
+for existing installations:
+
+- `ANDROID_KEYSTORE_BASE64`: the complete release keystore encoded as base64.
+- `ANDROID_KEYSTORE_PASSWORD`: its store password.
+- `ANDROID_KEY_ALIAS`: its signing-key alias.
+- `ANDROID_KEY_PASSWORD`: the signing-key password.
+
+Never commit the keystore or passwords. A manually dispatched workflow makes
+the signed APKs and SHA-256 checksums available as an Actions artifact. Pushing
+a tag matching the app's `versionName` (for example `v0.2.0`) also creates a
+GitHub release with those files. Increment `versionCode` and `versionName`
+before each new version. The ABI APKs share a version code and are intended for
+direct download, not for uploading as multiple APKs to Google Play; use an AAB
+for Play distribution.
+
 Instrumentation tests run on a dedicated emulator and reset **that installation's** preferences. They cover local creation/editing, draft restoration, search, theme persistence, Today, connection UI, cached desktop reads, outbox acknowledgement, uncertain-delivery review, conflicting edits, small screens, larger fonts, and landscape editing. MockWebServer uses isolated fixture boards: the tests do not alter your real desktop workspace. See [validation notes](docs/VALIDATION.md) for actual executed results and their limits.
 
 ## Source map

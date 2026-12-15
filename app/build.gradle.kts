@@ -43,6 +43,18 @@ android {
             signingConfig = signingConfigs.findByName("release")
         }
     }
+    // CI can publish a universal APK alongside device-specific APKs without
+    // changing the normal local release output.
+    if (providers.gradleProperty("releaseAbiSplits").orNull == "true") {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+                isUniversalApk = true
+            }
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
