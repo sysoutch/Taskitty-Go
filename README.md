@@ -11,6 +11,10 @@ A native Android companion with Taskitty Rust's yellow, orange, and blue themes.
 | --- | --- | --- |
 | ![Yellow board](docs/screenshots/evidence/yellow-board.png) | ![Orange board](docs/screenshots/evidence/orange-board.png) | ![Blue board](docs/screenshots/evidence/blue-board.png) |
 
+| Today | Task details | Sync |
+| --- | --- | --- |
+| ![Today view with the tasks that are due](docs/screenshots/evidence/today.png) | ![Task details with title, list, description and due date](docs/screenshots/evidence/task-editor.png) | ![Sync screen with an empty outbox](docs/screenshots/evidence/sync-empty.png) |
+
 These are Android emulator screenshots, not design mockups. Example tasks are created only by the instrumentation tests; a new installation starts with an empty Personal board.
 
 The palettes come directly from `taskitty-rust/frontend/style/scss/base/_foundation.scss`:
