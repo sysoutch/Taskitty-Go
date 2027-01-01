@@ -73,7 +73,7 @@ jobs:
             cp "$apk" "release-apks/Taskitty-Go-${abi}.apk"
           done
           sha256sum release-apks/*.apk > release-apks/SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: taskitty-go-signed-apks
           path: release-apks/
